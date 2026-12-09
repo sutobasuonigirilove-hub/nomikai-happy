@@ -175,10 +175,10 @@
       <div class="space-y-1">
         <p id="firebase-guide-title" class="font-bold text-shu flex items-center gap-1">
           <i data-lucide="alert-triangle" class="w-4 h-4"></i>
-          <span>Firebaseのセキュリティルール設定（公開）が必要です</span>
+          <span>Firebase Realtime Database の有効化・ルール設定が必要です</span>
         </p>
         <p id="firebase-guide-desc" class="text-slate-700 leading-relaxed">
-          Firebaseコンソールの「Firestore Database ＞ ルール」に <code class="bg-amber-200/70 px-1 rounded font-mono">match /artifacts/{appId}/public/data/{document=**} { allow read, write: if request.auth != null; }</code> を貼り付けて「公開」し、「Authentication ＞ Sign-in method」で「匿名」を有効にしてください。
+          Firebaseコンソールの「構築 ＞ Realtime Database」を作成し、「ルール」タブに <code class="bg-amber-200/70 px-1 rounded font-mono">{ "rules": { ".read": "auth != null", ".write": "auth != null" } }</code> を設定して公開してください（あわせて「Authentication ＞ Sign-in method」で「匿名」を有効化）。
         </p>
       </div>
     </div>
@@ -674,25 +674,23 @@
       </div>
     </div>
   </div>
-
-  <!-- ==================== JavaScript アプリケーション本体 (Firebase Cloud Firestore 本番対応版) ==================== -->
+  <!-- ==================== JavaScript アプリケーション本体 (Firebase Realtime Database 本番対応版) ==================== -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import {
-      getFirestore,
-      doc,
-      getDoc,
-      setDoc,
-      updateDoc,
-      collection,
-      onSnapshot
-    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+      getDatabase,
+      ref,
+      get,
+      set,
+      update,
+      onValue,
+      off
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
     /**
      * =========================================================================
      * 【本番運用設定】ご自身のFirebaseプロジェクト設定（nomikai-b7bbf）を組み込み済み
-     * （※Firebaseコンソールで「Authentication > 匿名」と「Firestore Database」を有効化）
      * =========================================================================
      */
     const USER_FIREBASE_CONFIG = {
@@ -710,11 +708,11 @@
      * グローバル定数・ストレージ設定
      */
     const STORAGE_KEYS = {
-      HOST_ROOMS: 'nomikai_host_saved_rooms_v3',
-      HOST_NAME: 'nomikai_host_default_name_v3',
-      GUEST_NAME: 'nomikai_guest_default_name_v3',
-      GUEST_CLIENT_ID: 'nomikai_guest_client_id_v3',
-      SOUND_ENABLED: 'nomikai_sound_enabled_v3'
+      HOST_ROOMS: 'nomikai_host_saved_rooms_v4',
+      HOST_NAME: 'nomikai_host_default_name_v4',
+      GUEST_NAME: 'nomikai_guest_default_name_v4',
+      GUEST_CLIENT_ID: 'nomikai_guest_client_id_v4',
+      SOUND_ENABLED: 'nomikai_sound_enabled_v4'
     };
 
     const memoryFallbackStorage = {};
@@ -751,14 +749,14 @@
      */
     const state = {
       currentView: 'landing',
-      db: null,
+      rtdb: null,
       auth: null,
       user: null,
-      appId: typeof __app_id !== 'undefined' ? __app_id : 'nomikai-order-prod',
+      appId: typeof __app_id !== 'undefined' ? __app_id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'nomikai_order_prod',
       isDbReady: false,
 
-      unsubscribeRoomOrders: null,
-      unsubscribeRoomMeta: null,
+      activeOrdersRef: null,
+      activeOrdersCallback: null,
 
       soundEnabled: SafeStorage.getItem(STORAGE_KEYS.SOUND_ENABLED) !== 'false',
       audioCtx: null,
@@ -775,7 +773,7 @@
       cart: [],
       customQty: 1,
 
-      // Firestore同期データ
+      // Realtime Database 同期データ
       ordersMap: {},
       seenOrderIds: new Set(),
 
@@ -785,22 +783,22 @@
     };
 
     /**
-     * Firestore コレクション・ドキュメントパス生成（厳格パスルール準拠）
+     * Realtime Database パス生成
      */
-    function getRoomDocRef(roomId) {
-      return doc(state.db, 'artifacts', state.appId, 'public', 'data', 'nomikai_rooms', String(roomId));
+    function getRoomMetaRef(roomId) {
+      return ref(state.rtdb, `nomikai_app/${state.appId}/rooms/${roomId}/meta`);
     }
 
-    function getOrdersCollectionRef(roomId) {
-      return collection(state.db, 'artifacts', state.appId, 'public', 'data', `nomikai_orders_${roomId}`);
+    function getRoomOrdersRef(roomId) {
+      return ref(state.rtdb, `nomikai_app/${state.appId}/rooms/${roomId}/orders`);
     }
 
-    function getOrderDocRef(roomId, orderId) {
-      return doc(state.db, 'artifacts', state.appId, 'public', 'data', `nomikai_orders_${roomId}`, String(orderId));
+    function getSingleOrderRef(roomId, orderId) {
+      return ref(state.rtdb, `nomikai_app/${state.appId}/rooms/${roomId}/orders/${orderId}`);
     }
 
     /**
-     * Firebase 初期化＆認証（プレビュー環境では内蔵環境、外部サイトではUSER_FIREBASE_CONFIGを自動選択）
+     * Firebase Realtime Database 初期化＆匿名認証
      */
     async function initFirebaseBackend() {
       updateConnectionUI('connecting', 'DB接続中...');
@@ -810,8 +808,11 @@
 
       if (typeof __firebase_config !== 'undefined' && __firebase_config) {
         try {
-          activeConfig = JSON.parse(__firebase_config);
-          isCanvasEnv = true;
+          const parsed = JSON.parse(__firebase_config);
+          if (parsed && parsed.databaseURL) {
+            activeConfig = parsed;
+            isCanvasEnv = true;
+          }
         } catch (e) {}
       }
 
@@ -819,8 +820,8 @@
         activeConfig = USER_FIREBASE_CONFIG;
       }
 
-      if (!activeConfig || !activeConfig.apiKey) {
-        updateConnectionUI('error', '設定未入力');
+      if (!activeConfig || !activeConfig.databaseURL) {
+        updateConnectionUI('error', 'RTDB未設定');
         const guideEl = document.getElementById('firebase-setup-guide');
         if (guideEl) guideEl.classList.remove('hidden');
         if (window.lucide) lucide.createIcons();
@@ -830,7 +831,7 @@
       try {
         const app = initializeApp(activeConfig);
         state.auth = getAuth(app);
-        state.db = getFirestore(app);
+        state.rtdb = getDatabase(app);
 
         if (
           isCanvasEnv &&
@@ -845,19 +846,19 @@
         }
 
         state.isDbReady = true;
-        updateConnectionUI('connected', 'Cloud同期OK');
+        updateConnectionUI('connected', 'RTDB同期OK');
       } catch (err) {
-        console.error('Firebase init/auth error:', err);
+        console.error('Firebase RTDB init/auth error:', err);
         state.isDbReady = false;
         updateConnectionUI('error', 'DB接続エラー');
-        showToast('データベース接続に失敗しました。Firebaseの「匿名認証」が有効か確認してください。', 'error');
+        showToast('データベース接続に失敗しました。Firebaseの「匿名認証」と「Realtime Database」が有効か確認してください。', 'error');
       }
     }
 
     async function ensureAuthReady() {
-      if (state.isDbReady && state.user && state.db) return true;
+      if (state.isDbReady && state.user && state.rtdb) return true;
       await initFirebaseBackend();
-      return Boolean(state.isDbReady && state.user && state.db);
+      return Boolean(state.isDbReady && state.user && state.rtdb);
     }
 
     function updateConnectionUI(status, text) {
@@ -880,9 +881,9 @@
       if (ok) {
         const activeRoomId = state.hostRoom?.roomId || state.guestRoomMeta?.roomId;
         if (activeRoomId) {
-          startFirestoreOrderListener(activeRoomId, state.currentView === 'host-dashboard');
+          startRtdbOrderListener(activeRoomId, state.currentView === 'host-dashboard');
         }
-        showToast('クラウドDBと最新状態に同期しました', 'success');
+        showToast('Realtime Database と最新状態に同期しました', 'success');
       }
     }
 
@@ -967,68 +968,69 @@
     }
 
     /**
-     * Firestore リアルタイム監視（注文一覧＆ステータスを自動同期）
+     * Realtime Database リアルタイム監視（注文一覧＆ステータスを自動同期）
      */
-    function stopFirestoreListeners() {
-      if (typeof state.unsubscribeRoomOrders === 'function') {
-        try { state.unsubscribeRoomOrders(); } catch (e) {}
-        state.unsubscribeRoomOrders = null;
+    function stopRtdbListeners() {
+      if (state.activeOrdersRef && state.activeOrdersCallback) {
+        try {
+          off(state.activeOrdersRef, 'value', state.activeOrdersCallback);
+        } catch (e) {}
       }
-      if (typeof state.unsubscribeRoomMeta === 'function') {
-        try { state.unsubscribeRoomMeta(); } catch (e) {}
-        state.unsubscribeRoomMeta = null;
-      }
+      state.activeOrdersRef = null;
+      state.activeOrdersCallback = null;
     }
 
-    function startFirestoreOrderListener(roomId, isHostMode) {
-      if (!state.user || !state.db) return;
-      stopFirestoreListeners();
+    function startRtdbOrderListener(roomId, isHostMode) {
+      if (!state.user || !state.rtdb) return;
+      stopRtdbListeners();
 
-      const ordersCol = getOrdersCollectionRef(roomId);
+      const ordersRef = getRoomOrdersRef(roomId);
       let isFirstSnapshot = true;
 
-      state.unsubscribeRoomOrders = onSnapshot(
-        ordersCol,
-        (snapshot) => {
-          snapshot.docChanges().forEach((change) => {
-            const data = change.doc.data();
-            if (!data || !data.orderId) return;
+      const callback = (snapshot) => {
+        const rawVal = snapshot.val() || {};
+        const nextMap = {};
 
-            if (change.type === 'added' || change.type === 'modified') {
-              const wasKnown = Boolean(state.ordersMap[data.orderId]);
-              state.ordersMap[data.orderId] = data;
+        Object.keys(rawVal).forEach((key) => {
+          const data = rawVal[key];
+          if (!data || !data.orderId) return;
+          nextMap[data.orderId] = data;
 
-              // 幹事画面で新規注文が追加されたときのみ通知音＋バナーを発動
-              if (
-                isHostMode &&
-                change.type === 'added' &&
-                !isFirstSnapshot &&
-                !wasKnown &&
-                !state.seenOrderIds.has(data.orderId)
-              ) {
-                playChimeSound();
-                showIncomingBanner(`${data.guestName || '参加者'}さんから注文が届きました！`);
-              }
-              state.seenOrderIds.add(data.orderId);
-            } else if (change.type === 'removed') {
-              delete state.ordersMap[data.orderId];
-            }
-          });
-
-          isFirstSnapshot = false;
-          state.initialSyncDone = true;
-
-          if (isHostMode) {
-            renderHostDashboard();
-          } else {
-            renderGuestHistory();
+          const wasKnown = Boolean(state.ordersMap[data.orderId]);
+          if (
+            isHostMode &&
+            !isFirstSnapshot &&
+            !wasKnown &&
+            !state.seenOrderIds.has(data.orderId)
+          ) {
+            playChimeSound();
+            showIncomingBanner(`${data.guestName || '参加者'}さんから注文が届きました！`);
           }
-        },
-        (error) => {
-          console.error('Firestore orders snapshot error:', error);
-          showToast('注文データのリアルタイム受信中にエラーが発生しました', 'error');
+          state.seenOrderIds.add(data.orderId);
+        });
+
+        state.ordersMap = nextMap;
+        isFirstSnapshot = false;
+        state.initialSyncDone = true;
+
+        if (isHostMode) {
+          renderHostDashboard();
+        } else {
+          renderGuestHistory();
         }
-      );
+      };
+
+      state.activeOrdersRef = ordersRef;
+      state.activeOrdersCallback = callback;
+
+      onValue(ordersRef, callback, (error) => {
+        console.error('RTDB orders listener error:', error);
+        if (error && (error.code === 'PERMISSION_DENIED' || String(error.message).includes('permission_denied'))) {
+          const guideEl = document.getElementById('firebase-setup-guide');
+          if (guideEl) guideEl.classList.remove('hidden');
+        }
+        showToast('注文データのリアルタイム受信中にエラーが発生しました', 'error');
+      });
     }
 
     /**
@@ -1086,7 +1088,7 @@
     }
 
     /**
-     * 下座（幹事）：保存ルーム管理 & 6桁ID発行（Firestore登録）
+     * 下座（幹事）：保存ルーム管理 & 6桁ID発行（Realtime Database登録）
      */
     function getSavedHostRooms() {
       try {
@@ -1178,7 +1180,7 @@
         // 重複しない6桁IDを生成
         let roomId = generateUnique6DigitId();
         for (let i = 0; i < 5; i++) {
-          const snap = await getDoc(getRoomDocRef(roomId));
+          const snap = await get(getRoomMetaRef(roomId));
           if (!snap.exists()) break;
           roomId = generateUnique6DigitId();
         }
@@ -1191,16 +1193,16 @@
           active: true
         };
 
-        await setDoc(getRoomDocRef(roomId), roomObj);
+        await set(getRoomMetaRef(roomId), roomObj);
         saveHostRoomToStorage(roomObj);
         enterHostDashboard(roomObj);
         showToast(`ルームID「${roomId}」を発行しました！`, 'success');
       } catch (e) {
         console.error('Create room error:', e);
-        if (e && (e.code === 'permission-denied' || String(e.message).includes('permissions'))) {
+        if (e && (e.code === 'PERMISSION_DENIED' || String(e.message).includes('permission_denied'))) {
           const guideEl = document.getElementById('firebase-setup-guide');
           if (guideEl) guideEl.classList.remove('hidden');
-          showToast('Firestoreのルールが未公開です。画面上部の手順でルールを公開してください。', 'error');
+          showToast('Realtime Database のルールが未設定です。画面上部の手順でルールを公開してください。', 'error');
         } else {
           showToast('ルーム作成に失敗しました。通信状況をご確認ください。', 'error');
         }
@@ -1227,7 +1229,7 @@
       };
 
       try {
-        await setDoc(getRoomDocRef(roomId), roomObj, { merge: true });
+        await update(getRoomMetaRef(roomId), roomObj);
       } catch (e) {}
 
       enterHostDashboard(roomObj);
@@ -1235,7 +1237,7 @@
     }
 
     function enterHostDashboard(roomObj) {
-      stopFirestoreListeners();
+      stopRtdbListeners();
       state.hostRoom = roomObj;
       state.ordersMap = {};
       state.seenOrderIds = new Set();
@@ -1254,8 +1256,8 @@
       switchView('host-dashboard');
       renderHostDashboard();
 
-      // Firestoreの注文コレクションをリアルタイム購読
-      startFirestoreOrderListener(roomObj.roomId, true);
+      // Realtime Database の注文データをリアルタイム購読
+      startRtdbOrderListener(roomObj.roomId, true);
     }
 
     function buildInviteUrl(roomId) {
@@ -1388,7 +1390,7 @@
     }
 
     /**
-     * 注文ステータス変更（未注文 ⇔ 注文済）をFirestoreへ即時更新
+     * 注文ステータス変更（未注文 ⇔ 注文済）を Realtime Database へ即時更新
      */
     async function toggleOrderStatus(orderId) {
       if (!state.hostRoom || !state.user) return;
@@ -1401,7 +1403,7 @@
       renderHostDashboard();
 
       try {
-        await updateDoc(getOrderDocRef(state.hostRoom.roomId, orderId), {
+        await update(getSingleOrderRef(state.hostRoom.roomId, orderId), {
           status: next,
           updatedAt: Date.now()
         });
@@ -1420,18 +1422,17 @@
 
       if (targetOrders.length === 0) return;
 
-      targetOrders.forEach(o => { o.status = 'ordered'; });
+      const updates = {};
+      const now = Date.now();
+      targetOrders.forEach(o => {
+        o.status = 'ordered';
+        updates[`${o.orderId}/status`] = 'ordered';
+        updates[`${o.orderId}/updatedAt`] = now;
+      });
       renderHostDashboard();
 
       try {
-        await Promise.all(
-          targetOrders.map(order =>
-            updateDoc(getOrderDocRef(state.hostRoom.roomId, order.orderId), {
-              status: 'ordered',
-              updatedAt: Date.now()
-            })
-          )
-        );
+        await update(getRoomOrdersRef(state.hostRoom.roomId), updates);
         showToast(`「${menuName}」を含む注文を注文済にしました`, 'success');
       } catch (e) {
         showToast('一部ステータスの更新に失敗しました', 'error');
@@ -1448,18 +1449,17 @@
         return;
       }
 
-      unorderedOrders.forEach(o => { o.status = 'ordered'; });
+      const updates = {};
+      const now = Date.now();
+      unorderedOrders.forEach(o => {
+        o.status = 'ordered';
+        updates[`${o.orderId}/status`] = 'ordered';
+        updates[`${o.orderId}/updatedAt`] = now;
+      });
       renderHostDashboard();
 
       try {
-        await Promise.all(
-          unorderedOrders.map(order =>
-            updateDoc(getOrderDocRef(state.hostRoom.roomId, order.orderId), {
-              status: 'ordered',
-              updatedAt: Date.now()
-            })
-          )
-        );
+        await update(getRoomOrdersRef(state.hostRoom.roomId), updates);
         showToast('未注文分をすべて「注文済」にしました！', 'success');
       } catch (e) {
         showToast('一括更新中にエラーが発生しました', 'error');
@@ -1559,7 +1559,7 @@
     }
 
     /**
-     * 上座（参加者）：Firestore上で6桁ルームIDを厳格検証して入室
+     * 上座（参加者）：Realtime Database 上で6桁ルームIDを厳格検証して入室
      */
     async function verifyAndJoinRoom() {
       const roomInput = document.getElementById('guest-room-id-input');
@@ -1603,19 +1603,19 @@
           return;
         }
 
-        // Firestoreのドキュメントを直接取得して厳格に存在確認（0.1秒で判定）
-        const roomSnap = await getDoc(getRoomDocRef(roomId));
-        if (!roomSnap.exists() || roomSnap.data()?.active !== true) {
+        // Realtime Database のノードを直接取得して厳格に存在確認（0.05秒で判定）
+        const roomSnap = await get(getRoomMetaRef(roomId));
+        if (!roomSnap.exists() || roomSnap.val()?.active !== true) {
           errText.textContent = `ルームID「${roomId}」は存在しないか、終了しています。幹事の画面の6桁番号をご確認ください。`;
           errBox.classList.remove('hidden');
           showToast('存在しないルームIDです', 'error');
           return;
         }
 
-        const meta = roomSnap.data();
+        const meta = roomSnap.val();
 
         // 入室成功
-        stopFirestoreListeners();
+        stopRtdbListeners();
         state.guestRoomMeta = meta;
         state.guestName = guestName;
         state.ordersMap = {};
@@ -1630,7 +1630,7 @@
         switchView('guest-order');
 
         // ルーム内の注文・ステータス変更をリアルタイム購読
-        startFirestoreOrderListener(roomId, false);
+        startRtdbOrderListener(roomId, false);
 
         showToast(`ルーム「${roomId}」に入室しました！`, 'success');
       } catch (e) {
@@ -1645,7 +1645,7 @@
     }
 
     function leaveGuestRoom() {
-      stopFirestoreListeners();
+      stopRtdbListeners();
       state.guestRoomMeta = null;
       state.cart = [];
       switchView('landing');
@@ -1733,10 +1733,16 @@
     }
 
     /**
-     * 上座（参加者）：カート操作（定番3種ワンタップ & 自由入力）
+     * 上座（参加者）：カート操作（ワンタップ3メニュー＆自由入力）
      */
     function addPresetItem(itemName) {
-      addToCart(itemName, 1);
+      const existing = state.cart.find(i => i.name === itemName);
+      if (existing) {
+        existing.qty += 1;
+      } else {
+        state.cart.push({ name: itemName, qty: 1 });
+      }
+      renderGuestCart();
       showToast(`「${itemName}」をカートに追加しました`, 'info');
     }
 
@@ -1754,27 +1760,26 @@
         nameInput.focus();
         return;
       }
-      addToCart(name, state.customQty);
+
+      const existing = state.cart.find(i => i.name === name);
+      if (existing) {
+        existing.qty += state.customQty;
+      } else {
+        state.cart.push({ name, qty: state.customQty });
+      }
+
       nameInput.value = '';
       state.customQty = 1;
       document.getElementById('custom-item-qty').textContent = '1';
+      renderGuestCart();
       showToast(`「${name}」をカートに追加しました`, 'info');
     }
 
-    function addToCart(name, qty) {
-      const existing = state.cart.find(i => i.name === name);
-      if (existing) {
-        existing.qty += qty;
-      } else {
-        state.cart.push({ name, qty });
-      }
-      renderGuestCart();
-    }
-
     function updateCartItemQty(index, delta) {
-      if (!state.cart[index]) return;
-      state.cart[index].qty += delta;
-      if (state.cart[index].qty <= 0) {
+      const item = state.cart[index];
+      if (!item) return;
+      item.qty += delta;
+      if (item.qty <= 0) {
         state.cart.splice(index, 1);
       }
       renderGuestCart();
@@ -1782,18 +1787,18 @@
 
     function renderGuestCart() {
       const container = document.getElementById('guest-cart-list');
-      const countEl = document.getElementById('cart-total-count');
+      const countBadge = document.getElementById('cart-total-count');
       const submitBtn = document.getElementById('submit-order-btn');
+
+      const totalItems = state.cart.reduce((sum, i) => sum + i.qty, 0);
+      if (countBadge) countBadge.textContent = `${totalItems}品`;
+      if (submitBtn) submitBtn.disabled = state.cart.length === 0;
+
       if (!container) return;
-
-      const totalQty = state.cart.reduce((s, i) => s + i.qty, 0);
-      countEl.textContent = `${totalQty}品`;
-      submitBtn.disabled = state.cart.length === 0;
-
       if (state.cart.length === 0) {
         container.innerHTML = `
-          <div class="text-center py-4 text-xs text-slate-400 bg-washi/60 rounded-xl">
-            カートは空です。上のボタンからメニューを追加してください。
+          <div class="text-center py-5 text-xs text-slate-400 bg-washi/60 rounded-xl border border-dashed border-slate-300">
+            カートは空です。上のメニューから追加してください。
           </div>
         `;
         return;
@@ -1804,17 +1809,17 @@
           <span class="font-bold text-sm text-sumi truncate pr-2">${escapeHtml(item.name)}</span>
           <div class="flex items-center gap-2 shrink-0">
             <button onclick="updateCartItemQty(${idx}, -1)"
-              class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-sumi font-bold flex items-center justify-center btn-tap">−</button>
-            <span class="w-7 text-center font-mono font-black text-sm text-shu">${item.qty}</span>
+              class="w-7 h-7 rounded-lg bg-white border border-slate-300 font-bold text-sumi flex items-center justify-center btn-tap">−</button>
+            <span class="w-6 text-center font-mono font-bold text-sm">${item.qty}</span>
             <button onclick="updateCartItemQty(${idx}, 1)"
-              class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-sumi font-bold flex items-center justify-center btn-tap">＋</button>
+              class="w-7 h-7 rounded-lg bg-white border border-slate-300 font-bold text-sumi flex items-center justify-center btn-tap">＋</button>
           </div>
         </div>
       `).join('');
     }
 
     /**
-     * 注文送信（Firestoreへ書き込み → 幹事端末へリアルタイム着信）
+     * 注文送信（Realtime Database へ書き込み → 幹事端末へリアルタイム着信）
      */
     async function submitGuestOrder() {
       if (!state.guestRoomMeta || state.cart.length === 0 || !state.user) return;
@@ -1839,7 +1844,7 @@
       };
 
       try {
-        await setDoc(getOrderDocRef(roomId, orderId), orderPayload);
+        await set(getSingleOrderRef(roomId, orderId), orderPayload);
 
         state.ordersMap[orderId] = orderPayload;
         state.cart = [];

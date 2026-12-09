@@ -172,13 +172,13 @@
   <!-- 本番環境用Firebase未設定時の案内バナー（外部サイト埋め込み時のみ表示） -->
   <div id="firebase-setup-guide" class="hidden bg-amber-50 border-b-2 border-amber-400 px-4 py-3 text-xs text-amber-950">
     <div class="max-w-2xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-      <div class="space-y-0.5">
-        <p class="font-bold text-shu flex items-center gap-1">
+      <div class="space-y-1">
+        <p id="firebase-guide-title" class="font-bold text-shu flex items-center gap-1">
           <i data-lucide="alert-triangle" class="w-4 h-4"></i>
-          外部サイト（Googleサイト等）での本番運用設定が必要です
+          <span>Firebaseのセキュリティルール設定（公開）が必要です</span>
         </p>
-        <p class="text-slate-700">
-          HTMLファイル内の <code class="bg-amber-200/70 px-1 rounded font-mono">USER_FIREBASE_CONFIG</code> に、Firebaseコンソール（無料枠）のウェブアプリ設定を貼り付けてください（Authenticationで「匿名」を有効化）。
+        <p id="firebase-guide-desc" class="text-slate-700 leading-relaxed">
+          Firebaseコンソールの「Firestore Database ＞ ルール」に <code class="bg-amber-200/70 px-1 rounded font-mono">match /artifacts/{appId}/public/data/{document=**} { allow read, write: if request.auth != null; }</code> を貼り付けて「公開」し、「Authentication ＞ Sign-in method」で「匿名」を有効にしてください。
         </p>
       </div>
     </div>
@@ -800,18 +800,23 @@
     }
 
     /**
-     * Firebase 初期化＆認証（認証完了まで待機してからDB操作を許可）
+     * Firebase 初期化＆認証（プレビュー環境では内蔵環境、外部サイトではUSER_FIREBASE_CONFIGを自動選択）
      */
     async function initFirebaseBackend() {
       updateConnectionUI('connecting', 'DB接続中...');
 
       let activeConfig = null;
-      if (USER_FIREBASE_CONFIG && USER_FIREBASE_CONFIG.apiKey) {
-        activeConfig = USER_FIREBASE_CONFIG;
-      } else if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+      let isCanvasEnv = false;
+
+      if (typeof __firebase_config !== 'undefined' && __firebase_config) {
         try {
           activeConfig = JSON.parse(__firebase_config);
+          isCanvasEnv = true;
         } catch (e) {}
+      }
+
+      if (!activeConfig && USER_FIREBASE_CONFIG && USER_FIREBASE_CONFIG.apiKey) {
+        activeConfig = USER_FIREBASE_CONFIG;
       }
 
       if (!activeConfig || !activeConfig.apiKey) {
@@ -828,7 +833,7 @@
         state.db = getFirestore(app);
 
         if (
-          activeConfig !== USER_FIREBASE_CONFIG &&
+          isCanvasEnv &&
           typeof __initial_auth_token !== 'undefined' &&
           __initial_auth_token
         ) {
@@ -845,7 +850,7 @@
         console.error('Firebase init/auth error:', err);
         state.isDbReady = false;
         updateConnectionUI('error', 'DB接続エラー');
-        showToast('データベース接続に失敗しました。設定または通信環境を確認してください。', 'error');
+        showToast('データベース接続に失敗しました。Firebaseの「匿名認証」が有効か確認してください。', 'error');
       }
     }
 
@@ -1192,7 +1197,13 @@
         showToast(`ルームID「${roomId}」を発行しました！`, 'success');
       } catch (e) {
         console.error('Create room error:', e);
-        showToast('ルーム作成に失敗しました。通信状況をご確認ください。', 'error');
+        if (e && (e.code === 'permission-denied' || String(e.message).includes('permissions'))) {
+          const guideEl = document.getElementById('firebase-setup-guide');
+          if (guideEl) guideEl.classList.remove('hidden');
+          showToast('Firestoreのルールが未公開です。画面上部の手順でルールを公開してください。', 'error');
+        } else {
+          showToast('ルーム作成に失敗しました。通信状況をご確認ください。', 'error');
+        }
       } finally {
         btn.disabled = false;
         btn.innerHTML = origHtml;

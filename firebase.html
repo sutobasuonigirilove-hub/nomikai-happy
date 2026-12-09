@@ -1,0 +1,2017 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>宴席オーダー帳｜飲み会オーダー取りまとめアプリ</title>
+
+  <!-- Google Fonts: 和モダン（Noto Sans JP & Noto Serif JP） -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Serif+JP:wght@600;700;900&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Noto Sans JP"', 'sans-serif'],
+            serif: ['"Noto Serif JP"', 'serif'],
+          },
+          colors: {
+            washi: '#F8F5EE',
+            washiDark: '#EFE9DC',
+            sumi: '#1C1B1A',
+            ai: '#1B365D',
+            aiDark: '#102340',
+            shu: '#C83E37',
+            shuDark: '#A32D27',
+            kincha: '#B8860B',
+            matcha: '#2E6F40',
+          },
+          boxShadow: {
+            washi: '0 4px 20px -2px rgba(28, 27, 26, 0.08)',
+            card: '0 2px 10px rgba(28, 27, 26, 0.06)',
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- 外部ライブラリ (CDN) -->
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- QRCode.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- html5-qrcode (カメラQRスキャナー) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- html2canvas & jsPDF (A6卓上POP PDF保存用) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <style>
+    body {
+      background-color: #F8F5EE;
+      color: #1C1B1A;
+      background-image: radial-gradient(#DFD7C8 0.75px, transparent 0.75px);
+      background-size: 16px 16px;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* 和風格子・枠線アクセント */
+    .wa-border {
+      border: 1.5px solid #D6CCB8;
+    }
+    .wa-double-border {
+      border: 3px double #B8860B;
+    }
+
+    /* 着信バナーアニメーション */
+    @keyframes slideDownBounce {
+      0% { transform: translateY(-120%); opacity: 0; }
+      70% { transform: translateY(6%); opacity: 1; }
+      100% { transform: translateY(0); opacity: 1; }
+    }
+    .animate-banner {
+      animation: slideDownBounce 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* ボタン押下フィードバック */
+    .btn-tap:active {
+      transform: scale(0.97);
+    }
+
+    /* QRスキャナー内ビデオのレスポンシブ調整 */
+    #qr-reader video {
+      border-radius: 0.75rem;
+      object-fit: cover;
+      width: 100% !important;
+    }
+    #qr-reader__dashboard_section_csr button {
+      background-color: #1B365D !important;
+      color: white !important;
+      padding: 8px 16px !important;
+      border-radius: 8px !important;
+      font-size: 14px !important;
+      margin-top: 8px !important;
+    }
+
+    /* カスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #C8BFA8;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-ai selection:text-white">
+
+  <!-- ==================== リアルタイム着信通知バナー ==================== -->
+  <div id="incoming-banner" class="fixed top-3 left-3 right-3 z-50 hidden max-w-lg mx-auto">
+    <div class="bg-sumi text-washi border-2 border-kincha rounded-2xl shadow-2xl p-4 flex items-center justify-between gap-3 animate-banner">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-full bg-shu flex items-center justify-center shrink-0 animate-pulse">
+          <i data-lucide="bell-ring" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="min-w-0">
+          <p class="text-xs text-amber-300 font-bold tracking-wider">新規オーダー着信！</p>
+          <p id="incoming-banner-text" class="text-sm sm:text-base font-bold truncate">〇〇さんから注文が届きました！</p>
+        </div>
+      </div>
+      <button onclick="hideIncomingBanner()" class="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white shrink-0">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== トースト通知（メッセージボックス） ==================== -->
+  <div id="toast-container" class="fixed bottom-5 left-4 right-4 z-50 pointer-events-none flex flex-col items-center gap-2"></div>
+
+  <!-- ==================== 共通ヘッダー ==================== -->
+  <header class="sticky top-0 z-40 bg-ai text-washi shadow-md border-b-2 border-kincha">
+    <div class="max-w-2xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+      <!-- ロゴ・タイトル -->
+      <button onclick="confirmGoHome()" class="flex items-center gap-2.5 text-left group focus:outline-none">
+        <div class="w-9 h-9 rounded-xl bg-shu border border-amber-300/60 flex items-center justify-center shadow-inner">
+          <span class="font-serif font-black text-lg text-white">宴</span>
+        </div>
+        <div>
+          <h1 class="font-serif font-bold text-base sm:text-lg tracking-wide leading-tight flex items-center gap-1.5">
+            宴席オーダー帳
+            <span class="text-[10px] font-sans font-normal bg-white/15 px-1.5 py-0.5 rounded text-amber-200">即時同期</span>
+          </h1>
+          <p class="text-[11px] text-slate-300 leading-none mt-0.5">上座・下座 リアルタイム注文集計</p>
+        </div>
+      </button>
+
+      <!-- 右側コントロール：接続状態インジケーター & 通知音トグル -->
+      <div class="flex items-center gap-2">
+        <!-- 通知音切替（幹事モード時に特に有効） -->
+        <button id="sound-toggle-btn" onclick="toggleSound()" title="通知音のON/OFF・テスト鳴動"
+          class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-aiDark/80 border border-white/15 text-xs font-medium hover:bg-white/10 transition btn-tap">
+          <i id="sound-icon" data-lucide="volume-2" class="w-4 h-4 text-amber-300"></i>
+          <span id="sound-label" class="hidden sm:inline text-amber-100">音ON</span>
+        </button>
+
+        <!-- MQTT接続ステータス -->
+        <button onclick="manualReconnect()" title="タップで再同期・再接続"
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-aiDark border border-white/15 text-xs font-medium hover:bg-white/10 transition btn-tap">
+          <span id="conn-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="conn-text" class="text-slate-100 whitespace-nowrap">DB接続中...</span>
+          <i data-lucide="refresh-cw" class="w-3 h-3 text-slate-300"></i>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 本番環境用Firebase未設定時の案内バナー（外部サイト埋め込み時のみ表示） -->
+  <div id="firebase-setup-guide" class="hidden bg-amber-50 border-b-2 border-amber-400 px-4 py-3 text-xs text-amber-950">
+    <div class="max-w-2xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+      <div class="space-y-0.5">
+        <p class="font-bold text-shu flex items-center gap-1">
+          <i data-lucide="alert-triangle" class="w-4 h-4"></i>
+          外部サイト（Googleサイト等）での本番運用設定が必要です
+        </p>
+        <p class="text-slate-700">
+          HTMLファイル内の <code class="bg-amber-200/70 px-1 rounded font-mono">USER_FIREBASE_CONFIG</code> に、Firebaseコンソール（無料枠）のウェブアプリ設定を貼り付けてください（Authenticationで「匿名」を有効化）。
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== メインコンテンツ ==================== -->
+  <main class="flex-1 w-full max-w-2xl mx-auto px-4 py-5 pb-20">
+
+    <!-- =========================================================
+         1. トップ画面（役割選択：下座 / 上座）
+         ========================================================= -->
+    <section id="view-landing" class="space-y-6">
+      <!-- ヒーローカード -->
+      <div class="bg-white/95 rounded-2xl p-6 shadow-washi wa-border text-center relative overflow-hidden">
+        <div class="inline-block px-3 py-1 rounded-full bg-washiDark text-ai text-xs font-bold tracking-widest mb-3 border border-amber-700/20">
+          別スマホ・別回線でも100%即時同期
+        </div>
+        <h2 class="font-serif text-2xl sm:text-3xl font-black text-sumi tracking-tight mb-2">
+          今宵の注文、スマートに集計。
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
+          上座（参加者）がスマホから送った注文を、下座（幹事）の端末にリアルタイム集計。お店のLINEへそのまま送れる注文リストを自動生成します。
+        </p>
+      </div>
+
+      <!-- 2大モード選択カード -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <!-- 下座（幹事）ボタン -->
+        <button onclick="switchView('host-setup')"
+          class="group bg-ai hover:bg-aiDark text-white rounded-2xl p-6 shadow-washi text-left transition-all btn-tap border-2 border-kincha/70 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <span class="px-3 py-1 rounded-lg bg-kincha text-white text-xs font-bold tracking-wider">幹事・とりまとめ役</span>
+              <div class="w-11 h-11 rounded-2xl bg-white/10 flex items-center justify-center group-hover:scale-110 transition">
+                <i data-lucide="clipboard-list" class="w-6 h-6 text-amber-300"></i>
+              </div>
+            </div>
+            <h3 class="font-serif text-xl font-bold mb-1.5">下座（幹事）として始める</h3>
+            <p class="text-xs text-slate-200 leading-relaxed">
+              6桁ルームID・QRコード発行、A6卓上POPのPDF保存、リアルタイム集計＆LINE送信テキスト作成。
+            </p>
+          </div>
+          <div class="mt-5 pt-3 border-t border-white/15 flex items-center justify-between text-xs font-bold text-amber-300">
+            <span>ルーム作成・過去のルーム再開</span>
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </div>
+        </button>
+
+        <!-- 上座（参加者）ボタン -->
+        <button onclick="switchView('guest-join')"
+          class="group bg-white hover:bg-washiDark/50 text-sumi rounded-2xl p-6 shadow-washi text-left transition-all btn-tap border-2 border-shu/70 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-4">
+              <span class="px-3 py-1 rounded-lg bg-shu text-white text-xs font-bold tracking-wider">参加者・注文する側</span>
+              <div class="w-11 h-11 rounded-2xl bg-shu/10 flex items-center justify-center group-hover:scale-110 transition">
+                <i data-lucide="beer" class="w-6 h-6 text-shu"></i>
+              </div>
+            </div>
+            <h3 class="font-serif text-xl font-bold mb-1.5">上座（参加者）として入室</h3>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              6桁ID入力またはQRコード読み取りで入室。定番ワンタップ＆自由入力で幹事へ即座に注文送信。
+            </p>
+          </div>
+          <div class="mt-5 pt-3 border-t border-slate-200 flex items-center justify-between text-xs font-bold text-shu">
+            <span>6桁ルームID / QRで入室する</span>
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </div>
+        </button>
+      </div>
+    </section>
+
+
+    <!-- =========================================================
+         2. 下座（幹事）セットアップ画面（新規作成 / 保存ルーム再開）
+         ========================================================= -->
+    <section id="view-host-setup" class="hidden space-y-6">
+      <div class="flex items-center justify-between">
+        <button onclick="switchView('landing')" class="inline-flex items-center gap-1.5 text-sm font-bold text-ai hover:underline">
+          <i data-lucide="chevron-left" class="w-4 h-4"></i> トップへ戻る
+        </button>
+        <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-ai/10 text-ai">下座（幹事）モード</span>
+      </div>
+
+      <!-- 新規ルーム作成カード -->
+      <div class="bg-white rounded-2xl p-6 shadow-washi wa-border space-y-4">
+        <div class="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+          <div class="w-9 h-9 rounded-xl bg-ai text-white flex items-center justify-center">
+            <i data-lucide="plus-circle" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h2 class="font-serif font-bold text-lg text-sumi">新しい宴席ルームを作成</h2>
+            <p class="text-xs text-slate-500">6桁のルームIDと招待用QRコードを即時発行します</p>
+          </div>
+        </div>
+
+        <div>
+          <label for="host-name-input" class="block text-xs font-bold text-slate-700 mb-1.5">幹事のお名前（表示名）</label>
+          <input id="host-name-input" type="text" maxlength="20" placeholder="例：幹事 田中"
+            class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-washi/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-ai text-base font-medium" />
+        </div>
+
+        <button id="create-room-btn" onclick="createHostRoom()"
+          class="w-full py-3.5 px-5 rounded-xl bg-ai hover:bg-aiDark text-white font-bold text-base shadow-md flex items-center justify-center gap-2 transition btn-tap">
+          <i data-lucide="sparkles" class="w-5 h-5 text-amber-300"></i>
+          <span>ルームを発行して管理画面へ</span>
+        </button>
+      </div>
+
+      <!-- 保存済みルーム一覧 -->
+      <div class="bg-white rounded-2xl p-6 shadow-washi wa-border space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2">
+            <i data-lucide="history" class="w-5 h-5 text-kincha"></i>
+            <h3 class="font-serif font-bold text-base text-sumi">保存済みのルームから再開</h3>
+          </div>
+          <span id="saved-rooms-count" class="text-xs text-slate-500 font-medium">0件</span>
+        </div>
+
+        <div id="saved-rooms-list" class="space-y-2.5">
+          <!-- JSで動的に描画 -->
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================
+         3. 下座（幹事）ダッシュボード画面（メイン管理）
+         ========================================================= -->
+    <section id="view-host-dashboard" class="hidden space-y-5">
+      <!-- 上部ナビ＆ルーム情報バー -->
+      <div class="flex items-center justify-between gap-2">
+        <button onclick="switchView('host-setup')" class="inline-flex items-center gap-1 text-xs font-bold text-ai bg-white px-3 py-2 rounded-xl wa-border hover:bg-washiDark transition btn-tap">
+          <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> ルーム切替
+        </button>
+        <div class="text-right">
+          <span class="text-xs text-slate-500">幹事：</span>
+          <span id="dash-host-name" class="text-xs font-bold text-sumi">---</span>
+        </div>
+      </div>
+
+      <!-- ルームID & QR招待カード -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi wa-border">
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-5">
+          <!-- 左：6桁IDと共有ボタン -->
+          <div class="flex-1 w-full text-center sm:text-left space-y-3">
+            <div>
+              <span class="inline-block px-2.5 py-0.5 rounded-md bg-ai/10 text-ai text-xs font-bold mb-1">
+                参加者共有用 6桁ルームID
+              </span>
+              <div class="flex items-center justify-center sm:justify-start gap-2.5">
+                <span id="dash-room-id" class="font-mono text-4xl sm:text-5xl font-black tracking-[0.18em] text-ai select-all">
+                  000000
+                </span>
+                <button onclick="copyRoomId()" title="6桁IDをコピー"
+                  class="p-2.5 rounded-xl bg-washiDark hover:bg-amber-200/60 text-sumi transition btn-tap">
+                  <i data-lucide="copy" class="w-5 h-5"></i>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <button onclick="copyInviteUrl()"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-washi border border-slate-300 hover:bg-washiDark text-xs font-bold text-sumi transition btn-tap">
+                <i data-lucide="link" class="w-3.5 h-3.5 text-ai"></i>
+                <span>招待URLをコピー</span>
+              </button>
+              <button id="download-pdf-btn" onclick="downloadPopPdf()"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-kincha hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition btn-tap">
+                <i data-lucide="file-down" class="w-3.5 h-3.5"></i>
+                <span>QRをPDF保存 (A6卓上POP)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 右：QRコード表示 -->
+          <div class="shrink-0 flex flex-col items-center bg-washi p-3 rounded-2xl border border-amber-800/20">
+            <div id="dash-qrcode" class="bg-white p-2 rounded-xl shadow-inner"></div>
+            <span class="text-[10px] font-bold text-slate-600 mt-1.5">上座カメラで読取入室</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 未注文集計＆LINE送信パネル（最重要機能） -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi border-2 border-matcha/40 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2">
+            <div class="w-8 h-8 rounded-xl bg-matcha text-white flex items-center justify-center">
+              <i data-lucide="message-square-share" class="w-4 h-4"></i>
+            </div>
+            <div>
+              <h3 class="font-serif font-bold text-base text-sumi">未注文の自動合算（LINE送信用）</h3>
+              <p class="text-[11px] text-slate-500">未注文分だけをメニュー別に自動集計します</p>
+            </div>
+          </div>
+          <span id="unord-total-badge" class="px-3 py-1 rounded-full bg-shu text-white text-xs font-bold">
+            未注文 0点
+          </span>
+        </div>
+
+        <!-- 合算メニューリスト（個別完了切替も可能） -->
+        <div id="aggregated-list" class="space-y-2">
+          <!-- JS描画 -->
+        </div>
+
+        <!-- LINE送信プレビューテキストボックス（メニューと数量のみ厳守） -->
+        <div class="bg-washi rounded-xl p-3.5 border border-slate-300 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-bold text-slate-600 flex items-center gap-1">
+              <i data-lucide="file-text" class="w-3.5 h-3.5 text-matcha"></i>
+              生成テキスト（メニューと数量のみ）
+            </span>
+            <span class="text-[10px] text-slate-400">このままお店へ送信できます</span>
+          </div>
+          <pre id="line-export-preview" class="font-sans text-sm font-bold text-sumi whitespace-pre-wrap leading-relaxed min-h-[3.5rem] bg-white p-3 rounded-lg border border-slate-200">（現在、未注文のオーダーはありません）</pre>
+        </div>
+
+        <!-- アクションボタン群：コピー / LINEで送る / すべて注文済にする -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="copyLineText()"
+            class="py-3 px-4 rounded-xl bg-sumi hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-2 shadow transition btn-tap">
+            <i data-lucide="clipboard-copy" class="w-4 h-4 text-amber-300"></i>
+            <span>テキストをコピー</span>
+          </button>
+          <button onclick="sendToLine()"
+            class="py-3 px-4 rounded-xl bg-[#06C755] hover:bg-[#05b34c] text-white font-bold text-sm flex items-center justify-center gap-2 shadow transition btn-tap">
+            <i data-lucide="send" class="w-4 h-4"></i>
+            <span>LINEで送る</span>
+          </button>
+        </div>
+
+        <button id="mark-all-ordered-btn" onclick="markAllAsOrdered()"
+          class="w-full py-2.5 px-4 rounded-xl bg-washiDark hover:bg-amber-200/70 text-sumi border border-amber-800/20 font-bold text-xs flex items-center justify-center gap-1.5 transition btn-tap">
+          <i data-lucide="check-check" class="w-4 h-4 text-matcha"></i>
+          <span>未注文分をすべて「注文済」にする</span>
+        </button>
+      </div>
+
+      <!-- 個別注文履歴タイムライン -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi wa-border space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div class="flex items-center gap-2">
+            <i data-lucide="users" class="w-5 h-5 text-ai"></i>
+            <h3 class="font-serif font-bold text-base text-sumi">参加者別の注文履歴</h3>
+          </div>
+          <div class="flex items-center gap-1 bg-washi p-1 rounded-lg text-xs font-bold">
+            <button id="filter-all-btn" onclick="setHostHistoryFilter('all')" class="px-2.5 py-1 rounded-md bg-ai text-white transition">すべて</button>
+            <button id="filter-unord-btn" onclick="setHostHistoryFilter('unordered')" class="px-2.5 py-1 rounded-md text-slate-600 hover:text-sumi transition">未注文のみ</button>
+          </div>
+        </div>
+
+        <div id="host-order-history" class="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+          <!-- JS描画 -->
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =========================================================
+         4. 上座（参加者）入室画面（6桁ID入力 & カメラQRスキャナー）
+         ========================================================= -->
+    <section id="view-guest-join" class="hidden space-y-6">
+      <div class="flex items-center justify-between">
+        <button onclick="stopQrScanner(); switchView('landing')" class="inline-flex items-center gap-1.5 text-sm font-bold text-ai hover:underline">
+          <i data-lucide="chevron-left" class="w-4 h-4"></i> トップへ戻る
+        </button>
+        <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-shu/10 text-shu">上座（参加者）モード</span>
+      </div>
+
+      <div class="bg-white rounded-2xl p-6 shadow-washi wa-border space-y-5">
+        <div class="border-b border-slate-100 pb-3">
+          <h2 class="font-serif font-bold text-xl text-sumi">宴席ルームへ入室</h2>
+          <p class="text-xs text-slate-500 mt-0.5">幹事から共有された6桁のルームIDまたはQRコードで入室します</p>
+        </div>
+
+        <!-- QRスキャナー起動エリア -->
+        <div class="space-y-2">
+          <button id="toggle-qr-btn" onclick="toggleQrScanner()"
+            class="w-full py-3 px-4 rounded-xl bg-washi hover:bg-washiDark border-2 border-dashed border-ai/50 text-ai font-bold text-sm flex items-center justify-center gap-2 transition btn-tap">
+            <i data-lucide="qr-code" class="w-5 h-5"></i>
+            <span id="toggle-qr-btn-text">カメラを起動してQRコードを読み取る</span>
+          </button>
+
+          <div id="qr-scanner-wrapper" class="hidden bg-sumi rounded-2xl p-3 space-y-2">
+            <div id="qr-reader" class="w-full overflow-hidden rounded-xl"></div>
+            <p class="text-[11px] text-center text-slate-300">幹事のスマホ画面または卓上POPのQRコードを映してください</p>
+          </div>
+        </div>
+
+        <!-- 6桁ルームID入力 -->
+        <div>
+          <label for="guest-room-id-input" class="block text-xs font-bold text-slate-700 mb-1.5">
+            6桁のルームID <span class="text-shu">*</span>
+          </label>
+          <input id="guest-room-id-input" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="例：482910"
+            oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 6)"
+            class="w-full px-4 py-3.5 rounded-xl border border-slate-300 bg-washi/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-shu font-mono text-2xl font-black tracking-[0.25em] text-center text-sumi" />
+        </div>
+
+        <!-- 参加者名入力 -->
+        <div>
+          <label for="guest-name-input" class="block text-xs font-bold text-slate-700 mb-1.5">
+            あなたのお名前（ニックネーム） <span class="text-shu">*</span>
+          </label>
+          <input id="guest-name-input" type="text" maxlength="16" placeholder="例：佐藤"
+            class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-washi/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-shu text-base font-medium" />
+        </div>
+
+        <!-- エラー表示ボックス -->
+        <div id="guest-join-error" class="hidden p-3.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-bold flex items-start gap-2">
+          <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+          <span id="guest-join-error-text">存在しないルームIDです。</span>
+        </div>
+
+        <!-- 入室ボタン -->
+        <button id="guest-join-btn" onclick="verifyAndJoinRoom()"
+          class="w-full py-4 px-5 rounded-xl bg-shu hover:bg-shuDark text-white font-bold text-base shadow-md flex items-center justify-center gap-2 transition btn-tap">
+          <i data-lucide="door-open" class="w-5 h-5"></i>
+          <span>ルーム存在確認して入室する</span>
+        </button>
+      </div>
+    </section>
+
+
+    <!-- =========================================================
+         5. 上座（参加者）注文＆履歴画面
+         ========================================================= -->
+    <section id="view-guest-order" class="hidden space-y-5">
+      <!-- 参加者ヘッダー情報 -->
+      <div class="bg-white rounded-2xl p-4 shadow-card wa-border flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-shu/10 text-shu flex items-center justify-center shrink-0">
+            <i data-lucide="user-check" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <p class="text-[11px] text-slate-500 leading-none">
+              ルームID: <span id="guest-active-room-id" class="font-mono font-bold text-ai">000000</span>
+              （幹事: <span id="guest-active-host-name">---</span>）
+            </p>
+            <p class="text-sm font-bold text-sumi truncate mt-1">
+              <span id="guest-active-name">---</span> さんの注文画面
+            </p>
+          </div>
+        </div>
+        <button onclick="leaveGuestRoom()" class="px-3 py-1.5 rounded-xl bg-washiDark hover:bg-slate-200 text-xs font-bold text-slate-700 shrink-0 transition btn-tap">
+          退室
+        </button>
+      </div>
+
+      <!-- 定番ワンタップメニュー（3種類のみ厳守：唐揚げ・水・ポテト） -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi wa-border space-y-3.5">
+        <div class="flex items-center justify-between">
+          <h3 class="font-serif font-bold text-base text-sumi flex items-center gap-1.5">
+            <i data-lucide="zap" class="w-4 h-4 text-kincha"></i>
+            定番ワンタップ追加
+          </h3>
+          <span class="text-[11px] text-slate-500">タップで＋1追加</span>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2.5">
+          <!-- 唐揚げ -->
+          <button onclick="addPresetItem('唐揚げ')"
+            class="group bg-washi hover:bg-amber-100/70 active:bg-amber-200 border-2 border-amber-700/25 rounded-2xl p-3.5 flex flex-col items-center justify-center gap-1.5 transition btn-tap shadow-sm">
+            <span class="text-2xl">🍗</span>
+            <span class="font-serif font-bold text-sm sm:text-base text-sumi">唐揚げ</span>
+            <span class="text-[11px] font-bold text-shu bg-white px-2 py-0.5 rounded-full border border-shu/20">+1 追加</span>
+          </button>
+
+          <!-- 水 -->
+          <button onclick="addPresetItem('水')"
+            class="group bg-washi hover:bg-sky-100/70 active:bg-sky-200 border-2 border-ai/25 rounded-2xl p-3.5 flex flex-col items-center justify-center gap-1.5 transition btn-tap shadow-sm">
+            <span class="text-2xl">💧</span>
+            <span class="font-serif font-bold text-sm sm:text-base text-sumi">水</span>
+            <span class="text-[11px] font-bold text-ai bg-white px-2 py-0.5 rounded-full border border-ai/20">+1 追加</span>
+          </button>
+
+          <!-- ポテト -->
+          <button onclick="addPresetItem('ポテト')"
+            class="group bg-washi hover:bg-amber-100/70 active:bg-amber-200 border-2 border-amber-700/25 rounded-2xl p-3.5 flex flex-col items-center justify-center gap-1.5 transition btn-tap shadow-sm">
+            <span class="text-2xl">🍟</span>
+            <span class="font-serif font-bold text-sm sm:text-base text-sumi">ポテト</span>
+            <span class="text-[11px] font-bold text-shu bg-white px-2 py-0.5 rounded-full border border-shu/20">+1 追加</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 自由入力フォーム（メニュー名＋個数） -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi wa-border space-y-3.5">
+        <h3 class="font-serif font-bold text-base text-sumi flex items-center gap-1.5">
+          <i data-lucide="pen-line" class="w-4 h-4 text-ai"></i>
+          その他のメニューを自由入力
+        </h3>
+
+        <div class="space-y-3">
+          <div>
+            <input id="custom-item-name" type="text" maxlength="30" placeholder="メニュー名を入力（例：生ビール、枝豆）"
+              class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-washi/40 focus:bg-white focus:outline-none focus:ring-2 focus:ring-ai text-sm font-medium" />
+          </div>
+
+          <div class="flex items-center justify-between gap-3">
+            <!-- 数量ステッパー -->
+            <div class="flex items-center bg-washi rounded-xl border border-slate-300 p-1">
+              <button type="button" onclick="changeCustomQty(-1)" class="w-9 h-9 rounded-lg bg-white text-sumi font-bold text-lg shadow-sm flex items-center justify-center btn-tap">−</button>
+              <span id="custom-item-qty" class="w-10 text-center font-mono font-bold text-base">1</span>
+              <button type="button" onclick="changeCustomQty(1)" class="w-9 h-9 rounded-lg bg-white text-sumi font-bold text-lg shadow-sm flex items-center justify-center btn-tap">＋</button>
+            </div>
+
+            <button type="button" onclick="addCustomItemToCart()"
+              class="flex-1 py-3 px-4 rounded-xl bg-ai hover:bg-aiDark text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow transition btn-tap">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>カートに追加</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 現在のカート＆送信ボタン -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi border-2 border-shu/40 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <h3 class="font-serif font-bold text-base text-sumi flex items-center gap-1.5">
+            <i data-lucide="shopping-bag" class="w-4 h-4 text-shu"></i>
+            送信待ちカート
+          </h3>
+          <span id="cart-total-count" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-shu/10 text-shu">0品</span>
+        </div>
+
+        <div id="guest-cart-list" class="space-y-2">
+          <!-- JS描画 -->
+        </div>
+
+        <button id="submit-order-btn" onclick="submitGuestOrder()" disabled
+          class="w-full py-4 px-5 rounded-xl bg-shu disabled:bg-slate-300 disabled:cursor-not-allowed hover:bg-shuDark text-white font-bold text-base shadow-lg flex items-center justify-center gap-2 transition btn-tap">
+          <i data-lucide="send" class="w-5 h-5"></i>
+          <span>注文を送信します</span>
+        </button>
+      </div>
+
+      <!-- 自分の送信履歴とリアルタイムステータス確認 -->
+      <div class="bg-white rounded-2xl p-5 shadow-washi wa-border space-y-3.5">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+          <h3 class="font-serif font-bold text-base text-sumi flex items-center gap-1.5">
+            <i data-lucide="clock" class="w-4 h-4 text-matcha"></i>
+            あなたの送信履歴・状況
+          </h3>
+          <span class="text-[11px] text-slate-500">幹事が注文すると「注文済」に変わります</span>
+        </div>
+
+        <div id="guest-my-history" class="space-y-2.5">
+          <!-- JS描画 -->
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== A6卓上POP PDF生成用の非表示テンプレート ==================== -->
+  <div style="position: fixed; left: -9999px; top: 0; pointer-events: none;">
+    <div id="pdf-pop-template" style="width: 420px; height: 592px; background-color: #F8F5EE; color: #1C1B1A; padding: 24px; box-sizing: border-box; font-family: 'Noto Sans JP', sans-serif; display: flex; flex-direction: column; justify-content: space-between; border: 8px solid #1B365D;">
+      <div style="border: 2px solid #B8860B; height: 100%; padding: 20px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: space-between; background-color: #FFFFFF;">
+        <!-- 上部帯 -->
+        <div style="text-align: center; width: 100%;">
+          <div style="background-color: #1B365D; color: #F8F5EE; font-size: 12px; font-weight: 700; letter-spacing: 0.2em; padding: 6px 12px; border-radius: 4px; margin-bottom: 10px;">
+            宴席モバイルオーダー案内
+          </div>
+          <h2 style="font-family: 'Noto Serif JP', serif; font-size: 24px; font-weight: 900; color: #1C1B1A; margin: 0 0 4px 0;">
+            ご注文はこちらから
+          </h2>
+          <p style="font-size: 12px; color: #555555; margin: 0;">
+            スマホでQRを読み取ると幹事へ注文が届きます
+          </p>
+        </div>
+
+        <!-- 中央QRコード枠 -->
+        <div style="background-color: #F8F5EE; border: 2px solid #D6CCB8; border-radius: 16px; padding: 16px; text-align: center;">
+          <div id="pdf-qrcode-box" style="background: #FFFFFF; padding: 10px; border-radius: 8px; display: inline-block;"></div>
+          <div style="margin-top: 10px; font-size: 11px; font-weight: 700; color: #1B365D;">
+            6桁ルームID
+          </div>
+          <div id="pdf-room-id-text" style="font-family: monospace; font-size: 34px; font-weight: 900; letter-spacing: 0.18em; color: #C83E37; line-height: 1.1; margin-top: 2px;">
+            000000
+          </div>
+        </div>
+
+        <!-- 下部使い方＆幹事名 -->
+        <div style="width: 100%; text-align: center; border-top: 1px dashed #C8BFA8; padding-top: 12px;">
+          <p style="font-size: 11px; color: #333333; margin: 0 0 6px 0; line-height: 1.5;">
+            ① カメラでQR読取（または6桁IDを入力）<br/>
+            ② お名前を入れてメニューを送信！
+          </p>
+          <div style="font-size: 11px; font-weight: 700; color: #1B365D;">
+            幹事：<span id="pdf-host-name-text">幹事</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== JavaScript アプリケーション本体 (Firebase Cloud Firestore 本番対応版) ==================== -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import {
+      getFirestore,
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      collection,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    /**
+     * =========================================================================
+     * 【本番運用設定】ご自身のFirebaseプロジェクト設定（nomikai-b7bbf）を組み込み済み
+     * （※Firebaseコンソールで「Authentication > 匿名」と「Firestore Database」を有効化）
+     * =========================================================================
+     */
+    const USER_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyCVkxBJF8ysPjbP5fMQARwacUKAgvECcSA",
+      authDomain: "nomikai-b7bbf.firebaseapp.com",
+      databaseURL: "https://nomikai-b7bbf-default-rtdb.firebaseio.com",
+      projectId: "nomikai-b7bbf",
+      storageBucket: "nomikai-b7bbf.firebasestorage.app",
+      messagingSenderId: "214284709325",
+      appId: "1:214284709325:web:83ed40dde865bb2503e884",
+      measurementId: "G-SYTP087D7P"
+    };
+
+    /**
+     * グローバル定数・ストレージ設定
+     */
+    const STORAGE_KEYS = {
+      HOST_ROOMS: 'nomikai_host_saved_rooms_v3',
+      HOST_NAME: 'nomikai_host_default_name_v3',
+      GUEST_NAME: 'nomikai_guest_default_name_v3',
+      GUEST_CLIENT_ID: 'nomikai_guest_client_id_v3',
+      SOUND_ENABLED: 'nomikai_sound_enabled_v3'
+    };
+
+    const memoryFallbackStorage = {};
+    const SafeStorage = {
+      getItem(key) {
+        try {
+          return window.localStorage.getItem(key);
+        } catch (e) {
+          return Object.prototype.hasOwnProperty.call(memoryFallbackStorage, key)
+            ? memoryFallbackStorage[key]
+            : null;
+        }
+      },
+      setItem(key, value) {
+        try {
+          window.localStorage.setItem(key, value);
+        } catch (e) {
+          memoryFallbackStorage[key] = String(value);
+        }
+      }
+    };
+
+    function getOrCreateGuestClientId() {
+      let id = SafeStorage.getItem(STORAGE_KEYS.GUEST_CLIENT_ID);
+      if (!id) {
+        id = 'guest_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
+        SafeStorage.setItem(STORAGE_KEYS.GUEST_CLIENT_ID, id);
+      }
+      return id;
+    }
+
+    /**
+     * アプリケーション状態管理
+     */
+    const state = {
+      currentView: 'landing',
+      db: null,
+      auth: null,
+      user: null,
+      appId: typeof __app_id !== 'undefined' ? __app_id : 'nomikai-order-prod',
+      isDbReady: false,
+
+      unsubscribeRoomOrders: null,
+      unsubscribeRoomMeta: null,
+
+      soundEnabled: SafeStorage.getItem(STORAGE_KEYS.SOUND_ENABLED) !== 'false',
+      audioCtx: null,
+
+      // 下座（幹事）状態
+      hostRoom: null,
+      hostHistoryFilter: 'all',
+      initialSyncDone: false,
+
+      // 上座（参加者）状態
+      guestRoomMeta: null,
+      guestName: '',
+      guestClientId: getOrCreateGuestClientId(),
+      cart: [],
+      customQty: 1,
+
+      // Firestore同期データ
+      ordersMap: {},
+      seenOrderIds: new Set(),
+
+      // QRスキャナー状態
+      qrScanner: null,
+      isScanningQr: false
+    };
+
+    /**
+     * Firestore コレクション・ドキュメントパス生成（厳格パスルール準拠）
+     */
+    function getRoomDocRef(roomId) {
+      return doc(state.db, 'artifacts', state.appId, 'public', 'data', 'nomikai_rooms', String(roomId));
+    }
+
+    function getOrdersCollectionRef(roomId) {
+      return collection(state.db, 'artifacts', state.appId, 'public', 'data', `nomikai_orders_${roomId}`);
+    }
+
+    function getOrderDocRef(roomId, orderId) {
+      return doc(state.db, 'artifacts', state.appId, 'public', 'data', `nomikai_orders_${roomId}`, String(orderId));
+    }
+
+    /**
+     * Firebase 初期化＆認証（認証完了まで待機してからDB操作を許可）
+     */
+    async function initFirebaseBackend() {
+      updateConnectionUI('connecting', 'DB接続中...');
+
+      let activeConfig = null;
+      if (USER_FIREBASE_CONFIG && USER_FIREBASE_CONFIG.apiKey) {
+        activeConfig = USER_FIREBASE_CONFIG;
+      } else if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+        try {
+          activeConfig = JSON.parse(__firebase_config);
+        } catch (e) {}
+      }
+
+      if (!activeConfig || !activeConfig.apiKey) {
+        updateConnectionUI('error', '設定未入力');
+        const guideEl = document.getElementById('firebase-setup-guide');
+        if (guideEl) guideEl.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
+      try {
+        const app = initializeApp(activeConfig);
+        state.auth = getAuth(app);
+        state.db = getFirestore(app);
+
+        if (
+          activeConfig !== USER_FIREBASE_CONFIG &&
+          typeof __initial_auth_token !== 'undefined' &&
+          __initial_auth_token
+        ) {
+          const cred = await signInWithCustomToken(state.auth, __initial_auth_token);
+          state.user = cred.user;
+        } else {
+          const cred = await signInAnonymously(state.auth);
+          state.user = cred.user;
+        }
+
+        state.isDbReady = true;
+        updateConnectionUI('connected', 'Cloud同期OK');
+      } catch (err) {
+        console.error('Firebase init/auth error:', err);
+        state.isDbReady = false;
+        updateConnectionUI('error', 'DB接続エラー');
+        showToast('データベース接続に失敗しました。設定または通信環境を確認してください。', 'error');
+      }
+    }
+
+    async function ensureAuthReady() {
+      if (state.isDbReady && state.user && state.db) return true;
+      await initFirebaseBackend();
+      return Boolean(state.isDbReady && state.user && state.db);
+    }
+
+    function updateConnectionUI(status, text) {
+      const dot = document.getElementById('conn-dot');
+      const label = document.getElementById('conn-text');
+      if (!dot || !label) return;
+
+      label.textContent = text;
+      if (status === 'connected') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+      } else if (status === 'error') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+      }
+    }
+
+    async function manualReconnect() {
+      const ok = await ensureAuthReady();
+      if (ok) {
+        const activeRoomId = state.hostRoom?.roomId || state.guestRoomMeta?.roomId;
+        if (activeRoomId) {
+          startFirestoreOrderListener(activeRoomId, state.currentView === 'host-dashboard');
+        }
+        showToast('クラウドDBと最新状態に同期しました', 'success');
+      }
+    }
+
+    /**
+     * Web Audio API による通知音（「ピンポーン♪」）制御
+     */
+    function initAudioContext() {
+      if (!state.audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          state.audioCtx = new AudioContextClass();
+        }
+      }
+      if (state.audioCtx && state.audioCtx.state === 'suspended') {
+        state.audioCtx.resume().catch(() => {});
+      }
+    }
+
+    function playChimeSound() {
+      if (!state.soundEnabled) return;
+      try {
+        initAudioContext();
+        if (!state.audioCtx) return;
+
+        const now = state.audioCtx.currentTime;
+        const osc1 = state.audioCtx.createOscillator();
+        const gain1 = state.audioCtx.createGain();
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(659.25, now);
+        gain1.gain.setValueAtTime(0.001, now);
+        gain1.gain.exponentialRampToValueAtTime(0.28, now + 0.02);
+        gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+        osc1.connect(gain1);
+        gain1.connect(state.audioCtx.destination);
+        osc1.start(now);
+        osc1.stop(now + 0.46);
+
+        const osc2 = state.audioCtx.createOscillator();
+        const gain2 = state.audioCtx.createGain();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(523.25, now + 0.28);
+        gain2.gain.setValueAtTime(0.001, now + 0.28);
+        gain2.gain.exponentialRampToValueAtTime(0.32, now + 0.31);
+        gain2.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+        osc2.connect(gain2);
+        gain2.connect(state.audioCtx.destination);
+        osc2.start(now + 0.28);
+        osc2.stop(now + 1.06);
+      } catch (e) {}
+    }
+
+    function updateSoundToggleUI() {
+      const btn = document.getElementById('sound-toggle-btn');
+      const labelEl = document.getElementById('sound-label');
+      if (btn) {
+        const oldIcon = document.getElementById('sound-icon');
+        if (oldIcon) {
+          const newIcon = document.createElement('i');
+          newIcon.id = 'sound-icon';
+          newIcon.setAttribute('data-lucide', state.soundEnabled ? 'volume-2' : 'volume-x');
+          newIcon.setAttribute('class', state.soundEnabled ? 'w-4 h-4 text-amber-300' : 'w-4 h-4 text-slate-400');
+          oldIcon.replaceWith(newIcon);
+        }
+      }
+      if (labelEl) {
+        labelEl.textContent = state.soundEnabled ? '音ON' : '音OFF';
+        labelEl.className = state.soundEnabled ? 'hidden sm:inline text-amber-100' : 'hidden sm:inline text-slate-400';
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      SafeStorage.setItem(STORAGE_KEYS.SOUND_ENABLED, String(state.soundEnabled));
+      updateSoundToggleUI();
+      if (state.soundEnabled) {
+        playChimeSound();
+        showToast('通知音をONにしました（テスト鳴動）', 'info');
+      } else {
+        showToast('通知音をOFFにしました', 'info');
+      }
+    }
+
+    /**
+     * Firestore リアルタイム監視（注文一覧＆ステータスを自動同期）
+     */
+    function stopFirestoreListeners() {
+      if (typeof state.unsubscribeRoomOrders === 'function') {
+        try { state.unsubscribeRoomOrders(); } catch (e) {}
+        state.unsubscribeRoomOrders = null;
+      }
+      if (typeof state.unsubscribeRoomMeta === 'function') {
+        try { state.unsubscribeRoomMeta(); } catch (e) {}
+        state.unsubscribeRoomMeta = null;
+      }
+    }
+
+    function startFirestoreOrderListener(roomId, isHostMode) {
+      if (!state.user || !state.db) return;
+      stopFirestoreListeners();
+
+      const ordersCol = getOrdersCollectionRef(roomId);
+      let isFirstSnapshot = true;
+
+      state.unsubscribeRoomOrders = onSnapshot(
+        ordersCol,
+        (snapshot) => {
+          snapshot.docChanges().forEach((change) => {
+            const data = change.doc.data();
+            if (!data || !data.orderId) return;
+
+            if (change.type === 'added' || change.type === 'modified') {
+              const wasKnown = Boolean(state.ordersMap[data.orderId]);
+              state.ordersMap[data.orderId] = data;
+
+              // 幹事画面で新規注文が追加されたときのみ通知音＋バナーを発動
+              if (
+                isHostMode &&
+                change.type === 'added' &&
+                !isFirstSnapshot &&
+                !wasKnown &&
+                !state.seenOrderIds.has(data.orderId)
+              ) {
+                playChimeSound();
+                showIncomingBanner(`${data.guestName || '参加者'}さんから注文が届きました！`);
+              }
+              state.seenOrderIds.add(data.orderId);
+            } else if (change.type === 'removed') {
+              delete state.ordersMap[data.orderId];
+            }
+          });
+
+          isFirstSnapshot = false;
+          state.initialSyncDone = true;
+
+          if (isHostMode) {
+            renderHostDashboard();
+          } else {
+            renderGuestHistory();
+          }
+        },
+        (error) => {
+          console.error('Firestore orders snapshot error:', error);
+          showToast('注文データのリアルタイム受信中にエラーが発生しました', 'error');
+        }
+      );
+    }
+
+    /**
+     * 着信バナー制御
+     */
+    let bannerTimeout = null;
+    function showIncomingBanner(text) {
+      const banner = document.getElementById('incoming-banner');
+      const bannerText = document.getElementById('incoming-banner-text');
+      if (!banner || !bannerText) return;
+
+      bannerText.textContent = text;
+      banner.classList.remove('hidden');
+
+      if (bannerTimeout) clearTimeout(bannerTimeout);
+      bannerTimeout = setTimeout(() => {
+        hideIncomingBanner();
+      }, 6500);
+    }
+
+    function hideIncomingBanner() {
+      const banner = document.getElementById('incoming-banner');
+      if (banner) banner.classList.add('hidden');
+    }
+
+    /**
+     * 画面切り替え制御
+     */
+    function switchView(viewName) {
+      const views = ['landing', 'host-setup', 'host-dashboard', 'guest-join', 'guest-order'];
+      views.forEach(v => {
+        const el = document.getElementById(`view-${v}`);
+        if (el) {
+          if (v === viewName) {
+            el.classList.remove('hidden');
+          } else {
+            el.classList.add('hidden');
+          }
+        }
+      });
+
+      state.currentView = viewName;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      if (viewName === 'host-setup') {
+        renderSavedRoomsList();
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function confirmGoHome() {
+      if (state.currentView === 'landing') return;
+      stopQrScanner();
+      switchView('landing');
+    }
+
+    /**
+     * 下座（幹事）：保存ルーム管理 & 6桁ID発行（Firestore登録）
+     */
+    function getSavedHostRooms() {
+      try {
+        const raw = SafeStorage.getItem(STORAGE_KEYS.HOST_ROOMS);
+        const list = raw ? JSON.parse(raw) : [];
+        return Array.isArray(list) ? list : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveHostRoomToStorage(roomObj) {
+      const list = getSavedHostRooms().filter(r => r.roomId !== roomObj.roomId);
+      list.unshift(roomObj);
+      SafeStorage.setItem(STORAGE_KEYS.HOST_ROOMS, JSON.stringify(list.slice(0, 20)));
+    }
+
+    function deleteSavedHostRoom(roomId, event) {
+      if (event) event.stopPropagation();
+      const list = getSavedHostRooms().filter(r => r.roomId !== roomId);
+      SafeStorage.setItem(STORAGE_KEYS.HOST_ROOMS, JSON.stringify(list));
+      renderSavedRoomsList();
+      showToast(`ルーム ${roomId} を履歴から削除しました`, 'info');
+    }
+
+    function renderSavedRoomsList() {
+      const list = getSavedHostRooms();
+      const container = document.getElementById('saved-rooms-list');
+      const countEl = document.getElementById('saved-rooms-count');
+      countEl.textContent = `${list.length}件`;
+
+      if (list.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-6 text-xs text-slate-400 bg-washi/60 rounded-xl border border-dashed border-slate-300">
+            保存されたルームはまだありません。<br/>上のフォームから新しいルームを作成してください。
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = list.map(room => `
+        <div onclick="resumeHostRoom('${room.roomId}')"
+          class="group cursor-pointer p-3.5 rounded-xl bg-washi hover:bg-washiDark border border-slate-200 hover:border-ai/40 flex items-center justify-between gap-3 transition btn-tap">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="px-2.5 py-1.5 rounded-lg bg-ai text-white font-mono font-bold text-sm tracking-wider">
+              ${room.roomId}
+            </div>
+            <div class="min-w-0">
+              <p class="text-sm font-bold text-sumi truncate">幹事：${escapeHtml(room.hostName)}</p>
+              <p class="text-[11px] text-slate-500">作成：${formatDateTime(room.createdAt)}</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="text-xs font-bold text-ai group-hover:underline">再開</span>
+            <button onclick="deleteSavedHostRoom('${room.roomId}', event)" title="削除"
+              class="p-1.5 rounded-lg text-slate-400 hover:text-shu hover:bg-white transition">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      `).join('');
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function generateUnique6DigitId() {
+      const min = 100000;
+      const max = 999999;
+      return String(Math.floor(Math.random() * (max - min + 1)) + min);
+    }
+
+    async function createHostRoom() {
+      const btn = document.getElementById('create-room-btn');
+      const nameInput = document.getElementById('host-name-input');
+      const hostName = nameInput.value.trim() || '幹事';
+      SafeStorage.setItem(STORAGE_KEYS.HOST_NAME, hostName);
+
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i><span>ルーム発行中...</span>`;
+      if (window.lucide) lucide.createIcons();
+
+      try {
+        const ready = await ensureAuthReady();
+        if (!ready || !state.user) {
+          showToast('データベース接続が未完了です。設定を確認してください。', 'error');
+          return;
+        }
+
+        // 重複しない6桁IDを生成
+        let roomId = generateUnique6DigitId();
+        for (let i = 0; i < 5; i++) {
+          const snap = await getDoc(getRoomDocRef(roomId));
+          if (!snap.exists()) break;
+          roomId = generateUnique6DigitId();
+        }
+
+        const roomObj = {
+          roomId,
+          hostName,
+          hostUid: state.user.uid,
+          createdAt: Date.now(),
+          active: true
+        };
+
+        await setDoc(getRoomDocRef(roomId), roomObj);
+        saveHostRoomToStorage(roomObj);
+        enterHostDashboard(roomObj);
+        showToast(`ルームID「${roomId}」を発行しました！`, 'success');
+      } catch (e) {
+        console.error('Create room error:', e);
+        showToast('ルーム作成に失敗しました。通信状況をご確認ください。', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    async function resumeHostRoom(roomId) {
+      const saved = getSavedHostRooms().find(r => r.roomId === roomId);
+      if (!saved) return;
+
+      const ready = await ensureAuthReady();
+      if (!ready || !state.user) {
+        showToast('データベースに接続できません', 'error');
+        return;
+      }
+
+      const roomObj = {
+        ...saved,
+        active: true
+      };
+
+      try {
+        await setDoc(getRoomDocRef(roomId), roomObj, { merge: true });
+      } catch (e) {}
+
+      enterHostDashboard(roomObj);
+      showToast(`ルーム「${roomId}」を再開しました`, 'success');
+    }
+
+    function enterHostDashboard(roomObj) {
+      stopFirestoreListeners();
+      state.hostRoom = roomObj;
+      state.ordersMap = {};
+      state.seenOrderIds = new Set();
+      state.initialSyncDone = false;
+
+      document.getElementById('dash-host-name').textContent = roomObj.hostName;
+      document.getElementById('dash-room-id').textContent = roomObj.roomId;
+
+      const inviteUrl = buildInviteUrl(roomObj.roomId);
+      renderQrCode('dash-qrcode', inviteUrl, 128);
+
+      document.getElementById('pdf-room-id-text').textContent = roomObj.roomId;
+      document.getElementById('pdf-host-name-text').textContent = roomObj.hostName;
+      renderQrCode('pdf-qrcode-box', inviteUrl, 190);
+
+      switchView('host-dashboard');
+      renderHostDashboard();
+
+      // Firestoreの注文コレクションをリアルタイム購読
+      startFirestoreOrderListener(roomObj.roomId, true);
+    }
+
+    function buildInviteUrl(roomId) {
+      const baseUrl = window.location.href.split('?')[0].split('#')[0];
+      return `${baseUrl}?room=${roomId}`;
+    }
+
+    function renderQrCode(containerId, text, size) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      el.innerHTML = '';
+      if (window.QRCode) {
+        new QRCode(el, {
+          text,
+          width: size,
+          height: size,
+          colorDark: '#1C1B1A',
+          colorLight: '#FFFFFF',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      }
+    }
+
+    function copyTextFallback(text) {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.left = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } catch (e) {}
+      document.body.removeChild(textarea);
+    }
+
+    function copyRoomId() {
+      if (!state.hostRoom) return;
+      copyTextFallback(state.hostRoom.roomId);
+      showToast(`6桁ID「${state.hostRoom.roomId}」をコピーしました`, 'success');
+    }
+
+    function copyInviteUrl() {
+      if (!state.hostRoom) return;
+      const url = buildInviteUrl(state.hostRoom.roomId);
+      copyTextFallback(url);
+      showToast('招待URLをコピーしました', 'success');
+    }
+
+    /**
+     * A6サイズ卓上POP風QRコード PDF保存
+     */
+    async function downloadPopPdf() {
+      if (!state.hostRoom) return;
+      const btn = document.getElementById('download-pdf-btn');
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>PDF作成中...</span>`;
+      if (window.lucide) lucide.createIcons();
+
+      try {
+        const template = document.getElementById('pdf-pop-template');
+        const canvas = await html2canvas(template, {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#F8F5EE'
+        });
+        const imgData = canvas.toDataURL('image/png');
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({
+          orientation: 'portrait',
+          unit: 'mm',
+          format: 'a6'
+        });
+        pdf.addImage(imgData, 'PNG', 0, 0, 105, 148);
+        pdf.save(`宴席QR卓上POP_${state.hostRoom.roomId}.pdf`);
+        showToast('A6卓上POP（PDF）を保存しました！', 'success');
+      } catch (e) {
+        console.error('PDF generation failed:', e);
+        showToast('PDF生成に失敗しました', 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    /**
+     * 未注文分の自動合算＆LINE送信テキスト生成（メニューと数量のみ厳守）
+     */
+    function getAggregatedUnorderedItems() {
+      const map = new Map();
+      Object.values(state.ordersMap).forEach(order => {
+        const st = order.status || 'unordered';
+        if (st !== 'unordered') return;
+        (order.items || []).forEach(item => {
+          const name = String(item.name || '').trim();
+          const qty = Number(item.qty) || 0;
+          if (!name || qty <= 0) return;
+          map.set(name, (map.get(name) || 0) + qty);
+        });
+      });
+      return Array.from(map.entries()).map(([name, qty]) => ({ name, qty }));
+    }
+
+    function buildLinePlainText() {
+      const items = getAggregatedUnorderedItems();
+      if (items.length === 0) return '';
+      return items.map(i => `・${i.name} × ${i.qty}`).join('\n');
+    }
+
+    function copyLineText() {
+      const text = buildLinePlainText();
+      if (!text) {
+        showToast('未注文のメニューがありません', 'error');
+        return;
+      }
+      copyTextFallback(text);
+      showToast('LINE用テキストをコピーしました！', 'success');
+    }
+
+    function sendToLine() {
+      const text = buildLinePlainText();
+      if (!text) {
+        showToast('未注文のメニューがありません', 'error');
+        return;
+      }
+      const lineUrl = `https://line.me/R/share?text=${encodeURIComponent(text)}`;
+      window.open(lineUrl, '_blank', 'noopener,noreferrer');
+    }
+
+    /**
+     * 注文ステータス変更（未注文 ⇔ 注文済）をFirestoreへ即時更新
+     */
+    async function toggleOrderStatus(orderId) {
+      if (!state.hostRoom || !state.user) return;
+      const target = state.ordersMap[orderId];
+      if (!target) return;
+
+      const current = target.status || 'unordered';
+      const next = current === 'unordered' ? 'ordered' : 'unordered';
+      target.status = next;
+      renderHostDashboard();
+
+      try {
+        await updateDoc(getOrderDocRef(state.hostRoom.roomId, orderId), {
+          status: next,
+          updatedAt: Date.now()
+        });
+      } catch (e) {
+        console.error('Status update error:', e);
+        showToast('ステータス更新に失敗しました', 'error');
+      }
+    }
+
+    async function markMenuAsOrdered(menuName) {
+      if (!state.hostRoom || !state.user) return;
+      const targetOrders = Object.values(state.ordersMap).filter(order => {
+        const st = order.status || 'unordered';
+        return st === 'unordered' && (order.items || []).some(i => i.name === menuName);
+      });
+
+      if (targetOrders.length === 0) return;
+
+      targetOrders.forEach(o => { o.status = 'ordered'; });
+      renderHostDashboard();
+
+      try {
+        await Promise.all(
+          targetOrders.map(order =>
+            updateDoc(getOrderDocRef(state.hostRoom.roomId, order.orderId), {
+              status: 'ordered',
+              updatedAt: Date.now()
+            })
+          )
+        );
+        showToast(`「${menuName}」を含む注文を注文済にしました`, 'success');
+      } catch (e) {
+        showToast('一部ステータスの更新に失敗しました', 'error');
+      }
+    }
+
+    async function markAllAsOrdered() {
+      if (!state.hostRoom || !state.user) return;
+      const unorderedOrders = Object.values(state.ordersMap).filter(
+        o => (o.status || 'unordered') === 'unordered'
+      );
+      if (unorderedOrders.length === 0) {
+        showToast('未注文のオーダーはありません', 'info');
+        return;
+      }
+
+      unorderedOrders.forEach(o => { o.status = 'ordered'; });
+      renderHostDashboard();
+
+      try {
+        await Promise.all(
+          unorderedOrders.map(order =>
+            updateDoc(getOrderDocRef(state.hostRoom.roomId, order.orderId), {
+              status: 'ordered',
+              updatedAt: Date.now()
+            })
+          )
+        );
+        showToast('未注文分をすべて「注文済」にしました！', 'success');
+      } catch (e) {
+        showToast('一括更新中にエラーが発生しました', 'error');
+      }
+    }
+
+    function setHostHistoryFilter(filter) {
+      state.hostHistoryFilter = filter;
+      const allBtn = document.getElementById('filter-all-btn');
+      const unordBtn = document.getElementById('filter-unord-btn');
+      if (filter === 'all') {
+        allBtn.className = 'px-2.5 py-1 rounded-md bg-ai text-white transition';
+        unordBtn.className = 'px-2.5 py-1 rounded-md text-slate-600 hover:text-sumi transition';
+      } else {
+        unordBtn.className = 'px-2.5 py-1 rounded-md bg-shu text-white transition';
+        allBtn.className = 'px-2.5 py-1 rounded-md text-slate-600 hover:text-sumi transition';
+      }
+      renderHostDashboard();
+    }
+
+    /**
+     * 下座（幹事）ダッシュボード全体描画
+     */
+    function renderHostDashboard() {
+      const aggregated = getAggregatedUnorderedItems();
+      const totalUnordCount = aggregated.reduce((sum, i) => sum + i.qty, 0);
+
+      document.getElementById('unord-total-badge').textContent = `未注文 ${totalUnordCount}点`;
+
+      const aggContainer = document.getElementById('aggregated-list');
+      if (aggregated.length === 0) {
+        aggContainer.innerHTML = `
+          <div class="text-center py-4 text-xs text-slate-400 bg-washi/60 rounded-xl">
+            現在、未注文のメニューはありません
+          </div>
+        `;
+      } else {
+        aggContainer.innerHTML = aggregated.map(item => `
+          <div class="flex items-center justify-between bg-washi px-3.5 py-2.5 rounded-xl border border-amber-800/15">
+            <div class="flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-shu"></span>
+              <span class="font-bold text-sm text-sumi">${escapeHtml(item.name)}</span>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <span class="font-mono font-black text-base text-shu">× ${item.qty}</span>
+              <button onclick="markMenuAsOrdered('${escapeHtml(item.name).replace(/'/g, "\\'")}')"
+                class="px-2.5 py-1 rounded-lg bg-white hover:bg-matcha hover:text-white text-matcha border border-matcha/30 text-[11px] font-bold transition btn-tap">
+                完了
+              </button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      const lineText = buildLinePlainText();
+      document.getElementById('line-export-preview').textContent =
+        lineText || '（現在、未注文のオーダーはありません）';
+
+      const historyContainer = document.getElementById('host-order-history');
+      let orders = Object.values(state.ordersMap).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      if (state.hostHistoryFilter === 'unordered') {
+        orders = orders.filter(o => (o.status || 'unordered') === 'unordered');
+      }
+
+      if (orders.length === 0) {
+        historyContainer.innerHTML = `
+          <div class="text-center py-8 text-xs text-slate-400 bg-washi/60 rounded-xl border border-dashed border-slate-300">
+            まだ注文履歴はありません。<br/>参加者（上座）からの注文が届くとここに自動表示されます。
+          </div>
+        `;
+      } else {
+        historyContainer.innerHTML = orders.map(order => {
+          const st = order.status || 'unordered';
+          const isOrdered = st === 'ordered';
+          const itemsStr = (order.items || []).map(i => `${escapeHtml(i.name)} × ${i.qty}`).join('、');
+          return `
+            <div class="p-3.5 rounded-xl border ${isOrdered ? 'bg-slate-50 border-slate-200 opacity-75' : 'bg-washi border-shu/30 shadow-sm'} flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 mb-1">
+                  <span class="px-2 py-0.5 rounded bg-ai/10 text-ai text-xs font-bold">${escapeHtml(order.guestName || '参加者')}</span>
+                  <span class="text-[11px] font-mono text-slate-400">${formatTimeOnly(order.createdAt)}</span>
+                </div>
+                <p class="text-sm font-bold text-sumi break-words">${itemsStr}</p>
+              </div>
+              <button onclick="toggleOrderStatus('${order.orderId}')"
+                class="shrink-0 px-3 py-2 rounded-xl text-xs font-bold transition btn-tap ${
+                  isOrdered
+                    ? 'bg-matcha text-white'
+                    : 'bg-white border-2 border-shu text-shu hover:bg-shu hover:text-white'
+                }">
+                ${isOrdered ? '注文済 ✓' : '未注文'}
+              </button>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    /**
+     * 上座（参加者）：Firestore上で6桁ルームIDを厳格検証して入室
+     */
+    async function verifyAndJoinRoom() {
+      const roomInput = document.getElementById('guest-room-id-input');
+      const nameInput = document.getElementById('guest-name-input');
+      const errBox = document.getElementById('guest-join-error');
+      const errText = document.getElementById('guest-join-error-text');
+      const joinBtn = document.getElementById('guest-join-btn');
+
+      const roomId = roomInput.value.trim();
+      const guestName = nameInput.value.trim();
+
+      errBox.classList.add('hidden');
+
+      if (!/^\d{6}$/.test(roomId)) {
+        errText.textContent = '6桁の数字でルームIDを正しく入力してください。';
+        errBox.classList.remove('hidden');
+        roomInput.focus();
+        return;
+      }
+
+      if (!guestName) {
+        errText.textContent = 'あなたのお名前（ニックネーム）を入力してください。';
+        errBox.classList.remove('hidden');
+        nameInput.focus();
+        return;
+      }
+
+      SafeStorage.setItem(STORAGE_KEYS.GUEST_NAME, guestName);
+      stopQrScanner();
+
+      const origHtml = joinBtn.innerHTML;
+      joinBtn.disabled = true;
+      joinBtn.innerHTML = `<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i><span>ルーム存在確認中...</span>`;
+      if (window.lucide) lucide.createIcons();
+
+      try {
+        const ready = await ensureAuthReady();
+        if (!ready || !state.user) {
+          errText.textContent = 'データベースに接続できませんでした。設定または電波状況を確認してください。';
+          errBox.classList.remove('hidden');
+          return;
+        }
+
+        // Firestoreのドキュメントを直接取得して厳格に存在確認（0.1秒で判定）
+        const roomSnap = await getDoc(getRoomDocRef(roomId));
+        if (!roomSnap.exists() || roomSnap.data()?.active !== true) {
+          errText.textContent = `ルームID「${roomId}」は存在しないか、終了しています。幹事の画面の6桁番号をご確認ください。`;
+          errBox.classList.remove('hidden');
+          showToast('存在しないルームIDです', 'error');
+          return;
+        }
+
+        const meta = roomSnap.data();
+
+        // 入室成功
+        stopFirestoreListeners();
+        state.guestRoomMeta = meta;
+        state.guestName = guestName;
+        state.ordersMap = {};
+        state.cart = [];
+
+        document.getElementById('guest-active-room-id').textContent = roomId;
+        document.getElementById('guest-active-host-name').textContent = meta.hostName || '幹事';
+        document.getElementById('guest-active-name').textContent = guestName;
+
+        renderGuestCart();
+        renderGuestHistory();
+        switchView('guest-order');
+
+        // ルーム内の注文・ステータス変更をリアルタイム購読
+        startFirestoreOrderListener(roomId, false);
+
+        showToast(`ルーム「${roomId}」に入室しました！`, 'success');
+      } catch (e) {
+        console.error('Join room error:', e);
+        errText.textContent = '通信エラーが発生しました。電波状況を確認して再度お試しください。';
+        errBox.classList.remove('hidden');
+      } finally {
+        joinBtn.disabled = false;
+        joinBtn.innerHTML = origHtml;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    function leaveGuestRoom() {
+      stopFirestoreListeners();
+      state.guestRoomMeta = null;
+      state.cart = [];
+      switchView('landing');
+      showToast('ルームから退室しました', 'info');
+    }
+
+    /**
+     * アプリ内カメラQRスキャナー制御
+     */
+    async function toggleQrScanner() {
+      if (state.isScanningQr) {
+        await stopQrScanner();
+      } else {
+        await startQrScanner();
+      }
+    }
+
+    async function startQrScanner() {
+      const wrapper = document.getElementById('qr-scanner-wrapper');
+      const btnText = document.getElementById('toggle-qr-btn-text');
+      if (!wrapper || !window.Html5Qrcode) {
+        showToast('カメラQRリーダーが利用できません。6桁IDを直接入力してください。', 'error');
+        return;
+      }
+
+      wrapper.classList.remove('hidden');
+      btnText.textContent = 'カメラを閉じる';
+      state.isScanningQr = true;
+
+      try {
+        const html5QrCode = new Html5Qrcode('qr-reader');
+        state.qrScanner = html5QrCode;
+
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          (decodedText) => {
+            let extractedId = null;
+            const urlMatch = decodedText.match(/[?&]room=(\d{6})/);
+            if (urlMatch) {
+              extractedId = urlMatch[1];
+            } else {
+              const digitMatch = decodedText.match(/\b(\d{6})\b/);
+              if (digitMatch) extractedId = digitMatch[1];
+            }
+
+            if (extractedId) {
+              document.getElementById('guest-room-id-input').value = extractedId;
+              stopQrScanner();
+              showToast(`QRからルームID「${extractedId}」を読み取りました！`, 'success');
+              const nameVal = document.getElementById('guest-name-input').value.trim();
+              if (nameVal) {
+                verifyAndJoinRoom();
+              } else {
+                document.getElementById('guest-name-input').focus();
+              }
+            }
+          },
+          () => {}
+        );
+      } catch (err) {
+        console.warn('Camera start failed:', err);
+        state.isScanningQr = false;
+        wrapper.classList.add('hidden');
+        btnText.textContent = 'カメラを起動してQRコードを読み取る';
+        showToast('カメラを起動できませんでした（権限または非対応環境）。6桁IDを手入力してください。', 'error');
+      }
+    }
+
+    async function stopQrScanner() {
+      const wrapper = document.getElementById('qr-scanner-wrapper');
+      const btnText = document.getElementById('toggle-qr-btn-text');
+      if (state.qrScanner) {
+        try {
+          if (state.isScanningQr) {
+            await state.qrScanner.stop();
+          }
+          state.qrScanner.clear();
+        } catch (e) {}
+        state.qrScanner = null;
+      }
+      state.isScanningQr = false;
+      if (wrapper) wrapper.classList.add('hidden');
+      if (btnText) btnText.textContent = 'カメラを起動してQRコードを読み取る';
+    }
+
+    /**
+     * 上座（参加者）：カート操作（定番3種ワンタップ & 自由入力）
+     */
+    function addPresetItem(itemName) {
+      addToCart(itemName, 1);
+      showToast(`「${itemName}」をカートに追加しました`, 'info');
+    }
+
+    function changeCustomQty(delta) {
+      state.customQty = Math.max(1, Math.min(99, state.customQty + delta));
+      const qtyEl = document.getElementById('custom-item-qty');
+      if (qtyEl) qtyEl.textContent = String(state.customQty);
+    }
+
+    function addCustomItemToCart() {
+      const nameInput = document.getElementById('custom-item-name');
+      const name = nameInput.value.trim();
+      if (!name) {
+        showToast('メニュー名を入力してください', 'error');
+        nameInput.focus();
+        return;
+      }
+      addToCart(name, state.customQty);
+      nameInput.value = '';
+      state.customQty = 1;
+      document.getElementById('custom-item-qty').textContent = '1';
+      showToast(`「${name}」をカートに追加しました`, 'info');
+    }
+
+    function addToCart(name, qty) {
+      const existing = state.cart.find(i => i.name === name);
+      if (existing) {
+        existing.qty += qty;
+      } else {
+        state.cart.push({ name, qty });
+      }
+      renderGuestCart();
+    }
+
+    function updateCartItemQty(index, delta) {
+      if (!state.cart[index]) return;
+      state.cart[index].qty += delta;
+      if (state.cart[index].qty <= 0) {
+        state.cart.splice(index, 1);
+      }
+      renderGuestCart();
+    }
+
+    function renderGuestCart() {
+      const container = document.getElementById('guest-cart-list');
+      const countEl = document.getElementById('cart-total-count');
+      const submitBtn = document.getElementById('submit-order-btn');
+      if (!container) return;
+
+      const totalQty = state.cart.reduce((s, i) => s + i.qty, 0);
+      countEl.textContent = `${totalQty}品`;
+      submitBtn.disabled = state.cart.length === 0;
+
+      if (state.cart.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-4 text-xs text-slate-400 bg-washi/60 rounded-xl">
+            カートは空です。上のボタンからメニューを追加してください。
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = state.cart.map((item, idx) => `
+        <div class="flex items-center justify-between bg-washi px-3.5 py-2.5 rounded-xl border border-slate-200">
+          <span class="font-bold text-sm text-sumi truncate pr-2">${escapeHtml(item.name)}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <button onclick="updateCartItemQty(${idx}, -1)"
+              class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-sumi font-bold flex items-center justify-center btn-tap">−</button>
+            <span class="w-7 text-center font-mono font-black text-sm text-shu">${item.qty}</span>
+            <button onclick="updateCartItemQty(${idx}, 1)"
+              class="w-7 h-7 rounded-lg bg-white border border-slate-300 text-sumi font-bold flex items-center justify-center btn-tap">＋</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    /**
+     * 注文送信（Firestoreへ書き込み → 幹事端末へリアルタイム着信）
+     */
+    async function submitGuestOrder() {
+      if (!state.guestRoomMeta || state.cart.length === 0 || !state.user) return;
+
+      const btn = document.getElementById('submit-order-btn');
+      const origHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = `<i data-lucide="loader-2" class="w-5 h-5 animate-spin"></i><span>送信中...</span>`;
+      if (window.lucide) lucide.createIcons();
+
+      const roomId = state.guestRoomMeta.roomId;
+      const orderId = 'ord_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+      const orderPayload = {
+        orderId,
+        roomId,
+        guestId: state.guestClientId,
+        guestUid: state.user.uid,
+        guestName: state.guestName,
+        items: state.cart.map(i => ({ name: i.name, qty: i.qty })),
+        status: 'unordered',
+        createdAt: Date.now()
+      };
+
+      try {
+        await setDoc(getOrderDocRef(roomId, orderId), orderPayload);
+
+        state.ordersMap[orderId] = orderPayload;
+        state.cart = [];
+
+        renderGuestCart();
+        renderGuestHistory();
+        showToast('幹事へ注文を送信しました！', 'success');
+      } catch (e) {
+        console.error('Submit order error:', e);
+        showToast('送信に失敗しました。もう一度お試しください。', 'error');
+      } finally {
+        btn.disabled = state.cart.length === 0;
+        btn.innerHTML = origHtml;
+        if (window.lucide) lucide.createIcons();
+      }
+    }
+
+    /**
+     * 参加者（上座）の自分の送信履歴・リアルタイムステータス描画
+     */
+    function renderGuestHistory() {
+      const container = document.getElementById('guest-my-history');
+      if (!container) return;
+
+      const myOrders = Object.values(state.ordersMap)
+        .filter(o => o.guestId === state.guestClientId)
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      if (myOrders.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-6 text-xs text-slate-400 bg-washi/60 rounded-xl border border-dashed border-slate-300">
+            まだ送信した注文はありません。
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = myOrders.map(order => {
+        const st = order.status || 'unordered';
+        const isOrdered = st === 'ordered';
+        const itemsText = (order.items || []).map(i => `${escapeHtml(i.name)} × ${i.qty}`).join('、');
+
+        return `
+          <div class="p-3.5 rounded-xl border ${isOrdered ? 'bg-emerald-50/60 border-matcha/30' : 'bg-washi border-amber-800/20'} flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-[11px] font-mono text-slate-400 mb-0.5">${formatTimeOnly(order.createdAt)} 送信</div>
+              <div class="text-sm font-bold text-sumi break-words">${itemsText}</div>
+            </div>
+            <span class="shrink-0 px-2.5 py-1 rounded-full text-xs font-bold ${
+              isOrdered
+                ? 'bg-matcha text-white'
+                : 'bg-amber-100 text-amber-900 border border-amber-300'
+            }">
+              ${isOrdered ? '注文済 ✓' : '未注文（受付中）'}
+            </span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /**
+     * トースト通知（alert代替のメッセージボックス）
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const toast = document.createElement('div');
+      let bgClass = 'bg-sumi text-white border-slate-700';
+      if (type === 'success') bgClass = 'bg-matcha text-white border-emerald-400';
+      if (type === 'error') bgClass = 'bg-shu text-white border-rose-300';
+
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl border shadow-lg text-xs sm:text-sm font-bold flex items-center gap-2 transition-all duration-300 transform translate-y-2 opacity-0 ${bgClass}`;
+      toast.textContent = message;
+
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => {
+          if (toast.parentNode) toast.parentNode.removeChild(toast);
+        }, 300);
+      }, 3200);
+    }
+
+    /**
+     * ユーティリティ関数群
+     */
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatDateTime(ts) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      const m = d.getMonth() + 1;
+      const day = d.getDate();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return `${m}/${day} ${hh}:${mm}`;
+    }
+
+    function formatTimeOnly(ts) {
+      if (!ts) return '';
+      const d = new Date(ts);
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return `${hh}:${mm}`;
+    }
+
+    /**
+     * HTMLのonclick属性から呼び出せるようにwindowスコープへ関数を公開
+     */
+    Object.assign(window, {
+      confirmGoHome,
+      toggleSound,
+      manualReconnect,
+      switchView,
+      createHostRoom,
+      resumeHostRoom,
+      deleteSavedHostRoom,
+      copyRoomId,
+      copyInviteUrl,
+      downloadPopPdf,
+      copyLineText,
+      sendToLine,
+      markAllAsOrdered,
+      markMenuAsOrdered,
+      toggleOrderStatus,
+      setHostHistoryFilter,
+      hideIncomingBanner,
+      toggleQrScanner,
+      stopQrScanner,
+      verifyAndJoinRoom,
+      leaveGuestRoom,
+      addPresetItem,
+      changeCustomQty,
+      addCustomItemToCart,
+      updateCartItemQty,
+      submitGuestOrder
+    });
+
+    /**
+     * アプリ初期化（ページ読み込み時）
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide) lucide.createIcons();
+      updateSoundToggleUI();
+      initFirebaseBackend();
+
+      const savedHostName = SafeStorage.getItem(STORAGE_KEYS.HOST_NAME);
+      if (savedHostName) {
+        const hostInput = document.getElementById('host-name-input');
+        if (hostInput) hostInput.value = savedHostName;
+      }
+
+      const savedGuestName = SafeStorage.getItem(STORAGE_KEYS.GUEST_NAME);
+      if (savedGuestName) {
+        const guestInput = document.getElementById('guest-name-input');
+        if (guestInput) guestInput.value = savedGuestName;
+      }
+
+      document.body.addEventListener('pointerdown', () => {
+        initAudioContext();
+      }, { once: true });
+
+      const params = new URLSearchParams(window.location.search);
+      const roomParam = params.get('room');
+      if (roomParam && /^\d{6}$/.test(roomParam)) {
+        const roomInput = document.getElementById('guest-room-id-input');
+        if (roomInput) roomInput.value = roomParam;
+        switchView('guest-join');
+        showToast(`招待リンクからルーム「${roomParam}」を読み込みました`, 'info');
+      }
+    });
+  </script>
+</body>
+</html>
